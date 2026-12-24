@@ -2,7 +2,7 @@
 
 Org setting: version 1, section "default".
 Personal loosenings in force: none.
-No sign-off was needed: 0 Decide, 0 Confirm, 7 Notes.
+No sign-off was needed: 0 Decide, 0 Confirm, 8 Notes.
 
 ### 1. Sign each worker in with a `codex login` of its own
 - **Level:** Note
@@ -45,3 +45,10 @@ No sign-off was needed: 0 Decide, 0 Confirm, 7 Notes.
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** reliability
 - **Work-up:** Such agents would need logins too, and a run does not know beforehand how many it will start. A. Refuse the configuration and say why. B. Lend them a worker's login: they would sign the worker out. A wins.
+
+### 8. Found in review: a hostile worker can replace the login that is kept for the next run
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** data and exposure
+- **Work-up:** What the worker runs can write its copy of the login, and root puts a newer one of the same account back on the host; whether it is genuine shows only at OpenAI. A. Keep it so, and say in the docs to sign in again after a run that is not trusted: such a worker can already read, use and end its login. B. Compare the account named inside the tokens too: a worker can still pair a made-up access token with another account's refresh token. C. Have root renew the login itself: OpenAI says to leave that to Codex. A wins.
+- **Finding on:** entry 4

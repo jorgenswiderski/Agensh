@@ -95,7 +95,7 @@ You are about to sign Codex in to your ChatGPT account once for each worker that
 - The workers then use your plan unattended, all at once: N workers use it up about N times as fast. Beyond the plan's
   limits, credits you have bought, or buy automatically, are used up too: that costs money.
 - Whatever a worker runs can read its login, as with any Codex of yours, and a login can do more on your account than
-  ask a model. By default a worker reaches OpenAI's servers alone, and a run's saved files hold no login.
+  ask a model. By default a worker reaches OpenAI's servers alone, and Agensh saves no login with a run's files.
 - The logins stay in {CODEX_LOGINS}, for you alone to read. Do not share or copy them. `subscription.py logout codex`
   ends them. For automation in general OpenAI recommends an API key.
 """

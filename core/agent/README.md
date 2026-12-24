@@ -146,7 +146,10 @@ supports a plan: other stacks refuse the setting. For both harnesses:
   do.
 - **What can reach it.** Everything the worker runs can read its login, as everything your own Codex runs can
   read yours. A login is good for more than model requests: it can use Codex's cloud features and the apps you
-  connected to ChatGPT.
+  connected to ChatGPT. Agensh keeps logins out of what a run saves, but does not stop a worker that copies
+  its own into its work, ends it, or puts another in its place, which would then be the one kept for your next
+  run. After a run you do not trust, use `logout codex` and sign in again, and look under Security and login
+  in ChatGPT's settings for sessions you do not know.
 - **What differs from a gateway.** Codex uses OpenAI's own endpoint and list of models, so nothing holds
   its requests to the configured output and tool-output budgets: OpenAI's own limits for the model apply.
   A skill that starts agents of its own is refused, because they have no logins.
