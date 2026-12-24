@@ -23,12 +23,12 @@ harness_env=$(python3 -s "$TMPL_DIR/harness_config.py" shell) || exit $?
 eval "$harness_env"
 export ANTHROPIC_MODEL="$LLM_MODEL"
 if [ "${AGENSH_MODEL_AUTH:-gateway}" = subscription ]; then
-    # The harness signs in with its owner's plan, whose token the bridge gives it (harness_config.py). An API key
-    # or another endpoint would take its place.
+    # The harness signs in with its owner's plan: Claude Code with a token that the bridge gives it, Codex with a
+    # login of its own (harness_config.py). An API key or another endpoint would take its place.
     unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
     python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_config as h
 h.require_subscription_harness(sys.argv[2])
-try: h.subscription_token()
+try: h.codex_login(h.CODEX_LOGIN) if sys.argv[2] == "codex" else h.subscription_token()
 except (OSError, ValueError) as error: sys.exit(f"[entrypoint] FATAL: {error}")' "$TMPL_DIR" "$AGENT_HARNESS"
 else
     : "${ANTHROPIC_BASE_URL:?ANTHROPIC_BASE_URL required}"
@@ -151,7 +151,7 @@ case "$AGENT_HARNESS" in
         ;;
     pi|codex|claude)
         if [ "$AGENT_HARNESS" = codex ]; then
-            export CODEX_HOME="$HOME/.codex" CODEX_PROVIDER_API_KEY="$ANTHROPIC_API_KEY"
+            export CODEX_HOME="$HOME/.codex" CODEX_PROVIDER_API_KEY="${ANTHROPIC_API_KEY:-}"
         fi
         [ "$AGENT_HARNESS" != pi ] || export PI_PROVIDER_API_KEY="${PI_PROVIDER_API_KEY:-$ANTHROPIC_API_KEY}"
         if [ "$worker_mode" = team ] && [ "$AGENT_HARNESS" != claude ]; then

@@ -85,39 +85,83 @@ Copilot selector syntax is translated for Pi and Codex.
 
 ## Your own subscription instead of a gateway
 
-`AGENSH_MODEL_AUTH=subscription` signs the workers in with your own Claude plan (Pro, Max, Team or
-Enterprise); the default, `gateway`, is the model proxy with an API gateway's credential. So far only
-Claude Code can run this way, and only DeepSWE's runner supports it: other stacks refuse the setting.
+`AGENSH_MODEL_AUTH=subscription` signs the workers in with your own plan: Claude Code with your Claude
+plan (Pro, Max, Team or Enterprise), Codex with your ChatGPT plan. The default, `gateway`, is the model
+proxy with an API gateway's credential. Pi and Copilot need a gateway, and so far only DeepSWE's runner
+supports a plan: other stacks refuse the setting. For both harnesses:
 
-- **What runs.** Each worker runs the unmodified Claude Code release it always runs, signed in with
-  the token that `claude setup-token` made for you, and talks to `api.anthropic.com` itself, over TLS
-  that ends in Anthropic's hands. Agensh does not send, change, read or meter those requests, and has
-  no sign-in of its own. The requests carry the app name `agensh` (`CLAUDE_CODE_ENTRYPOINT`), as those
-  of other apps that run a user's own Claude Code carry theirs.
+- **It is for your own runs.** For a service, other people's work or a large benchmark, use a gateway.
+- **Each worker is the unmodified CLI**, signed in as you, and talks to its vendor itself, over TLS that
+  nothing in Agensh reads. It reaches the vendor through the stack's `egress-proxy` service, which
+  lets the workers out to the vendor's hosts alone
+  ([`egress_filter.py`](../proxy/egress_filter.py) with `ONLY_HOSTS`).
+- **What the worker runs can use your sign-in**, because the CLI's shell runs as the CLI's user. The
+  default `offline` network keeps it from reaching anything but the vendor. `allowlist` adds the package
+  registries and `open` the whole internet: use those only with work you would trust with your sign-in.
+- **Every worker draws on the one plan**, so N workers use it about N times as fast. At its usage limit
+  a worker waits for the reset, and the run's clock goes on.
+- **What only the model proxy can do is refused**: a token budget (`AGENSH_MAX_MODEL_TOKENS`) and a
+  route for the project's own model calls (`AGENSH_MODEL_ROUTE`).
+
+### Claude Code on your Claude plan
+
+- **The sign-in** is the token that `claude setup-token` made for you, one for all workers. The only host
+  a worker needs is `api.anthropic.com`. The requests carry the app name `agensh`
+  (`CLAUDE_CODE_ENTRYPOINT`), as those of other apps that run a user's own Claude Code carry theirs.
 - **Where the token goes.** From your file (mode 600;
   [`core/scripts/subscription.py`](../scripts/subscription.py) writes it) into each worker as a
   read-only mount at `/run/agensh/model/subscription-token`, which the worker's user cannot read. The
   root bridge gives it to Claude Code and the adapter that starts it, and to no other process. It is not
   in the image, the Compose file, a command line, `settings.json`, or the archives of HOME and the
   workspace.
-- **What still can reach it.** Claude Code runs as the worker's user, so a worker's shell could read
-  the token from that process's environment in `/proc`. Claude Code keeps it out of the commands it
-  starts, and with the default `offline` network the only host outside the stack a worker can reach
-  is `api.anthropic.com`. `allowlist` adds the package registries and `open` the whole internet:
-  use those only with work you would trust with your sign-in.
-- **Limits.** Every worker draws on the one plan, so N workers use it about N times as fast. At its
-  usage limit a worker waits for the reset (`CLAUDE_CODE_RETRY_WATCHDOG`), its log says so
-  (`[claude-acp] plan usage limit`), and the run's clock goes on. There is no token budget
-  (`AGENSH_MAX_MODEL_TOKENS`) and no route for the project's own model calls (`AGENSH_MODEL_ROUTE`):
-  both are the model proxy's, and a stack that asks for them is refused.
-- **Whose plan.** Yours, for your own runs. Anthropic's
+- **What still can reach it.** A worker's shell could read the token from Claude Code's environment in
+  `/proc`; Claude Code keeps it out of the commands it starts. The token is good for
+  model requests on your plan and nothing else.
+- **At the limit** Claude Code itself waits (`CLAUDE_CODE_RETRY_WATCHDOG`), and the worker's log says so
+  (`[claude-acp] plan usage limit`).
+- **The terms.** Anthropic's
   [page on this](https://code.claude.com/docs/en/legal-and-compliance) (read on 2026-12-24) says its rules
   do not "prevent an end user from signing in to the unmodified Claude Code binary with their own Claude
   subscription", that developers may not "route requests through Free, Pro, Max, or Ultra plan
   credentials on behalf of their users" or "collect, store, or intermediate Claude.ai credentials or
   session tokens", and that plan limits "assume ordinary, individual usage". This mode is built to fit
   those sentences, but that is this fork's reading: the page does not mention teams of agents, and
-  Anthropic has not reviewed it. For a service, other people's work or a large benchmark, use a gateway.
+  Anthropic has not reviewed it.
+
+### Codex on your ChatGPT plan
+
+- **The sign-in** is Codex's own `codex login`, once for every worker that runs at a time.
+  [`core/scripts/subscription.py`](../scripts/subscription.py) `login codex --workers N` runs it with your
+  own Codex, apart from the login you use yourself, and `logout codex` ends the logins. The hosts a worker
+  needs are `chatgpt.com` and `auth.openai.com`.
+- **Why one each.** Codex renews its login every few days, and the renewal ends the one before. OpenAI's
+  rule for this is
+  "[one `auth.json` per runner](https://learn.chatgpt.com/docs/auth/ci-cd-auth.md)", and no sharing between
+  "concurrent jobs". A run locks the logins it uses.
+- **Where a login goes.** It is kept in `~/.config/agensh/codex/<n>`, which only you can read, and one
+  worker mounts that directory at `/run/agensh/model/codex`, which the worker's user cannot read. Root puts
+  a copy for that user outside HOME and the workspace, which are archived, and Codex finds it through a link
+  in its home. When Codex renews the copy, the bridge puts the new login back into your directory within
+  about a second. A container killed in that second takes the login with it: `check codex` then says what to
+  do.
+- **What can reach it.** Everything the worker runs can read its login, as everything your own Codex runs can
+  read yours. A login is good for more than model requests: it can use Codex's cloud features and the apps you
+  connected to ChatGPT. Agensh keeps logins out of what a run saves, but does not stop a worker that copies
+  its own into its work, ends it, or puts another in its place, which would then be the one kept for your next
+  run. After a run you do not trust, use `logout codex` and sign in again, and look under Security and login
+  in ChatGPT's settings for sessions you do not know.
+- **What differs from a gateway.** Codex uses OpenAI's own endpoint and list of models, so nothing holds
+  its requests to the configured output and tool-output budgets: OpenAI's own limits for the model apply.
+  A skill that starts agents of its own is refused, because they have no logins.
+- **At the limit** the adapter reads when the plan resets, waits, and tells Codex to go on; the worker's log
+  says so (`[codex-acp] plan usage limit`). If you have bought ChatGPT credits, or buy them automatically,
+  Codex goes on with those before it stops, and that costs money: see your
+  [usage settings](https://chatgpt.com/settings/usage).
+- **The terms.** OpenAI describes [keeping a Codex login for
+  automation](https://learn.chatgpt.com/docs/auth/ci-cd-auth.md) (read on 2026-12-24) as "an advanced workflow
+  for enterprise and other trusted private automation", not for "public or open-source repositories", and
+  recommends an API key for most automation. That a team of workers on your own machine is such private
+  automation is this fork's reading; OpenAI has not reviewed it.
 
 ## Settings
 

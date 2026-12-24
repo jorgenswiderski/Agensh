@@ -748,10 +748,10 @@ chmod 600 ~/.deepswe-upstream.env
 - Harbor runs `docker` itself during evaluation, whatever the `docker` setting of the run
   configuration: the user who runs `evaluate` or `campaign` needs Docker access without `sudo`.
 
-#### On your own Claude subscription
+#### On your own Claude or ChatGPT plan
 
-Instead of a gateway, the workers can use your own Claude plan. From the repository root, with
-[Claude Code](https://code.claude.com/docs/en/setup) installed:
+Instead of a gateway, the workers can use your own plan. For your Claude plan, from the repository
+root, with [Claude Code](https://code.claude.com/docs/en/setup) installed:
 
 ```bash
 # Opens your browser, saves the token for you alone, and makes one small request with it
@@ -766,11 +766,23 @@ uv run agensh-deepswe prepare --run-dir ../../.deepswe/runs/subscription-1   # b
 uv run agensh-deepswe run --run-dir ../../.deepswe/runs/subscription-1       # uses your plan
 ```
 
-That is two Claude Sonnet workers on one task for 15 minutes, on a host where you can use Docker
+For Codex on your ChatGPT plan, with [Codex](https://learn.chatgpt.com/docs/codex/cli) installed, sign in
+from the repository root with this instead. It opens your browser twice, because every worker needs a Codex
+login of its own:
+
+```bash
+python3 core/scripts/subscription.py login codex --workers 2
+```
+
+Then copy `configs/deepswe-run.subscription-codex.example.json`, whose `run_dir` is
+`.deepswe/runs/subscription-codex-1`. The other commands are the same.
+
+Either way that is two workers on one task for up to 15 minutes, on a host where you can use Docker
 without `sudo` and have about 12 GiB of memory free. To go further, change `model`,
-`reasoning_effort`, `workers` and `deadline_seconds`, and name a new `run_dir` for each run. Every
-worker draws on the same plan, so start small and watch your usage. At the plan's limit the workers
-wait for the reset while the run's clock goes on.
+`reasoning_effort`, `workers` and `deadline_seconds`, and name a new `run_dir` for each run. Codex
+needs a release (`harness_version`) that knows the model, and as many logins as `max_active_workers`.
+Every worker draws on the same plan, so start small and watch your usage. At the plan's limit the
+workers wait for the reset while the run's clock goes on.
 [What this mode does with your sign-in, and its limits](core/agent/README.md#your-own-subscription-instead-of-a-gateway).
 
 ### 4.2 Quick Smoke Walkthrough (Single-Task or Batch Team Smoke)

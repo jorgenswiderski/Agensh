@@ -249,16 +249,19 @@ upstream credential; workers receive a local placeholder. Benchmark inference
 requires an explicitly configured credential file and never discovers or reuses
 ambient GitHub or debug tokens.
 
-**On your own Claude subscription** there is no environment file. Run
-`python3 ../../core/scripts/subscription.py login` once, start from
-[`configs/deepswe-run.subscription.example.json`](configs/deepswe-run.subscription.example.json), and see
-[4.1 of the guide](../../REPRODUCE.md#on-your-own-claude-subscription). The run configuration then has:
+**On your own Claude or ChatGPT plan** there is no environment file. Run
+`python3 ../../core/scripts/subscription.py login` once (`login codex --workers N` for ChatGPT), start from
+[`configs/deepswe-run.subscription.example.json`](configs/deepswe-run.subscription.example.json) or
+[`configs/deepswe-run.subscription-codex.example.json`](configs/deepswe-run.subscription-codex.example.json),
+and see [4.1 of the guide](../../REPRODUCE.md#on-your-own-claude-or-chatgpt-plan). The run configuration
+then has:
 
 | Key | Value |
 |---|---|
 | `model_auth` | `"subscription"` (default: `"gateway"`) |
-| `subscription_token_file` | the token's file, if not `~/.config/agensh/claude-oauth-token` |
-| `harness`, `provider` | `"claude"`, `"anthropic"`; no other harness can run this way |
+| `harness`, `provider` | `"claude"`, `"anthropic"`; or `"codex"`, `"openai"`. Copilot cannot run this way |
+| `subscription_token_file` | Claude Code only: the token's file, if not `~/.config/agensh/claude-oauth-token` |
+| `max_active_workers` | Codex only: no more than there are logins, because each worker has its own |
 | `model_env_file`, `wire_model` | left out: they are a gateway's settings, and refused |
 
 Download and verify the pinned task definitions, then create a plan:

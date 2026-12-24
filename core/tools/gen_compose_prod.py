@@ -19,8 +19,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'core/agent'))
-from harness_config import (SUBSCRIPTION_HOSTS, SUBSCRIPTION_PROXY, SUBSCRIPTION_TOKEN, load_config,  # noqa: E402
-                            mcp_tool_prefix, model_auth, require_subscription_harness)
+from harness_config import (CODEX_LOGIN, SUBSCRIPTION_HOSTS, SUBSCRIPTION_PROXY, SUBSCRIPTION_TOKEN,  # noqa: E402
+                            load_config, mcp_tool_prefix, model_auth, require_subscription_harness)
 
 HARNESSES = ('pi', 'copilot', 'codex', 'claude')
 ALLOWLIST_PROXY = 'http://egress-filter:3128'
@@ -159,6 +159,9 @@ MODEL_KEY = dict(gateway='''      ANTHROPIC_API_KEY: "local-proxy-${ORG_NAME}-__
 ''', subscription='')
 TOKEN_MOUNT = ('${AGENSH_SUBSCRIPTION_TOKEN_FILE:?AGENSH_SUBSCRIPTION_TOKEN_FILE required (core/scripts/subscription.py)}'
                f':{SUBSCRIPTION_TOKEN}:ro')
+# Each worker's own Codex login, which root in the worker reads and, once Codex has renewed it, writes.
+LOGIN_MOUNT = ('${AGENSH_CODEX_LOGIN___SHORT__:?AGENSH_CODEX_LOGIN___SHORT__ required (core/scripts/codex_logins.py)}'
+               f':{CODEX_LOGIN}')
 
 # Shared anchors keep model settings, limits and board access identical across workers.
 HEADER = '''
@@ -517,7 +520,7 @@ __PROXY_OPTIONS__    cgroup_parent: __SLICE__
     environment:
       LISTEN_PORT: "3128"
       PYTHONUNBUFFERED: "1"
-      ONLY_HOST: "__VENDOR_HOST__"
+      ONLY_HOSTS: "__VENDOR_HOST__"
     volumes:
       - ../proxy:/opt/proxy:ro
     command: ["python3", "/opt/proxy/egress_filter.py"]
@@ -744,8 +747,8 @@ def proxy_service(profile, slice_name, raw_routes=False, vendor=None):
 
 
 def subscription_vendor(benchmark, profile, harness, environ):
-    """The model vendor's host when the stack runs on its owner's subscription, else None. What only the model
-    proxy can do, which such a stack does not have, is refused rather than ignored."""
+    """The model vendor's hosts, comma-separated, when the stack runs on its owner's subscription, else None. What only
+    the model proxy can do, which such a stack does not have, is refused rather than ignored."""
     if model_auth(environ) == 'gateway':
         return None
     if not profile['subscription']:
@@ -758,7 +761,7 @@ def subscription_vendor(benchmark, profile, harness, environ):
     if (environ.get('AGENSH_MAX_MODEL_TOKENS') or '0').strip() != '0':
         raise ValueError('a token budget (AGENSH_MAX_MODEL_TOKENS) is kept by the model proxy, which a stack on a '
                          "subscription does not have: leave it at 0 and let the plan's own limits hold")
-    return SUBSCRIPTION_HOSTS[harness]
+    return ','.join(SUBSCRIPTION_HOSTS[harness])
 
 
 def join_ci(services, runner):
@@ -900,7 +903,7 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
     services = join_ci(services, runner)
 
     mounts = [f'{profile["brief"]}:/opt/agensh/prompts/benchmark_brief.md:ro',
-              *([TOKEN_MOUNT] if vendor else []),
+              *([LOGIN_MOUNT if harness == 'codex' else TOKEN_MOUNT] if vendor else []),
               *profile['agent_mounts'],
               *(f'../{source}:/opt/agensh/{target}:ro' for source, target in WORKER_FILES),
               *(f'../agent/{harness}/{name}:/opt/agensh/{harness}/{name}:ro' for name in HARNESS_FILES[harness]),

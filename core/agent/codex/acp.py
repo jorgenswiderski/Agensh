@@ -8,11 +8,17 @@ import re
 import subprocess
 import sys
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import acp_adapter
 from acp_adapter import close_process
-from harness_config import load_config
+from harness_config import load_config, model_auth
+
+# At the plan's limit: how often to look whether it is over, how long after its reset to go on, and what a turn that it
+# cut off goes on with.
+LIMIT_SECONDS, LIMIT_MARGIN = 300, 5
+GO_ON = 'The usage limit of the ChatGPT plan cut your last turn off. It is over now: go on from where you stopped.'
 
 class CodexProcess:
     def __init__(self, on_event, on_exit):
@@ -97,6 +103,8 @@ class Adapter(acp_adapter.Adapter):
         super().__init__()
         self.codex = None
         self.turn_id = None
+        self.limited = False
+        self.subscription = model_auth() == 'subscription'
 
     def begin_prompt(self):
         self.turn_id = None
@@ -134,7 +142,9 @@ class Adapter(acp_adapter.Adapter):
             if status == 'interrupted':
                 self.cancelled.set()
             elif status != 'completed':
-                self.last_error = (turn.get('error') or {}).get('message') or 'Codex turn failed: ' + str(status)
+                error = turn.get('error') or {}
+                self.last_error = error.get('message') or 'Codex turn failed: ' + str(status)
+                self.limited = self.subscription and error.get('codexErrorInfo') == 'usageLimitExceeded'
         self.send({'method': 'session/update', 'params': {'sessionId': self.session_id, 'update': update}})
         # A model message/tool completion can be followed by more work or retries.
         if method == 'turn/completed':
@@ -151,7 +161,8 @@ class Adapter(acp_adapter.Adapter):
         self.codex = CodexProcess(self.on_event, self.on_exit)
         self.codex.request('initialize', {'clientInfo': {'name': 'agensh', 'title': 'Agensh', 'version': '1.0'}})
         self.codex.send({'method': 'initialized', 'params': {}})
-        options = {'cwd': cwd, 'model': load_config().model, 'modelProvider': 'agensh',
+        options = {'cwd': cwd, 'model': load_config().model,
+                   'modelProvider': 'openai' if self.subscription else 'agensh',
                    'approvalPolicy': 'never', 'sandbox': 'danger-full-access'}
         if load:
             options.update(threadId=parameters['sessionId'], excludeTurns=True)
@@ -169,6 +180,22 @@ class Adapter(acp_adapter.Adapter):
         self.session_id = identifier
         return {} if load else {'sessionId': identifier}
 
+    def wait_for_plan(self):
+        """Wait until the plan's usage limit is over, or the turn is cancelled."""
+        while True:
+            try:
+                limits = self.codex.request('account/rateLimits/read', None).get('rateLimits') or {}
+            except (OSError, RuntimeError, TimeoutError) as error:
+                limits = {}
+                print('[codex-acp] plan usage unknown: ' + str(error), file=sys.stderr, flush=True)
+            resets = [window['resetsAt'] for window in (limits.get('primary'), limits.get('secondary'))
+                      if window and window.get('usedPercent', 0) >= 100 and window.get('resetsAt')]
+            print('[codex-acp] plan usage limit ' + json.dumps({'resetsAt': max(resets, default=None)}),
+                  file=sys.stderr, flush=True)
+            seconds = max(resets) + LIMIT_MARGIN - time.time() if resets else LIMIT_SECONDS
+            if self.cancelled.wait(max(LIMIT_MARGIN, min(seconds, LIMIT_SECONDS))) or seconds <= LIMIT_SECONDS:
+                return
+
     def prompt(self, identifier, parameters):
         failure = None
         try:
@@ -177,15 +204,24 @@ class Adapter(acp_adapter.Adapter):
             blocks = parameters['prompt']
             if any(block.get('type') != 'text' for block in blocks):
                 raise ValueError('This ACP adapter accepts text prompts only')
-            with self.submission:
-                if not self.cancelled.is_set():
-                    result = self.codex.request('turn/start', {'threadId': self.session_id,
-                        'input': [{'type': 'text', 'text': '\n\n'.join(block['text'] for block in blocks)}],
-                        'effort': load_config().reasoning_effort})
-                    self.turn_id = result['turn']['id']
-                else:
-                    self.finished.set()
-            self.finished.wait()
+            text = '\n\n'.join(block['text'] for block in blocks)
+            while True:
+                with self.submission:
+                    if not self.cancelled.is_set():
+                        result = self.codex.request('turn/start', {'threadId': self.session_id,
+                            'input': [{'type': 'text', 'text': text}],
+                            'effort': load_config().reasoning_effort})
+                        self.turn_id = result['turn']['id']
+                    else:
+                        self.finished.set()
+                self.finished.wait()
+                if not self.limited:
+                    break
+                with self.submission:
+                    self.turn_id, self.limited, self.last_error = None, False, None
+                    self.finished.clear()
+                self.wait_for_plan()
+                text = GO_ON
             if self.last_error:
                 raise RuntimeError(self.last_error)
             stop_reason = 'cancelled' if self.cancelled.is_set() else 'end_turn'

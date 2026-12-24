@@ -6,8 +6,8 @@
 # as a JSON line to EGRESS_LOG. The model endpoint stays behind egress-proxy.
 #
 # In a stack that runs on a subscription this program is egress-proxy: with
-# ONLY_HOST it opens HTTPS tunnels, which it cannot read, to that one host (the
-# model vendor's) and refuses everything else.
+# ONLY_HOSTS it opens HTTPS tunnels, which it cannot read, to those hosts (the
+# model vendor's, comma-separated) and refuses everything else.
 
 import asyncio
 import json
@@ -28,7 +28,7 @@ REGISTRIES = (
 PORTS = (80, 443)
 LISTEN_PORT = int(os.environ.get('LISTEN_PORT', '3128'))
 LOG_PATH = os.environ.get('EGRESS_LOG', '')
-ONLY_HOST = os.environ.get('ONLY_HOST', '').strip().lower()
+ONLY_HOSTS = tuple(filter(None, os.environ.get('ONLY_HOSTS', '').lower().replace(' ', '').split(',')))
 HEADER_LIMIT = 64 * 1024
 
 
@@ -48,10 +48,10 @@ def allowed_domains(extra=''):
 DOMAINS = allowed_domains(os.environ.get('ALLOW_DOMAINS', ''))
 
 
-def is_allowed(method, host, port, domains=DOMAINS, only=ONLY_HOST):
+def is_allowed(method, host, port, domains=DOMAINS, only=ONLY_HOSTS):
     host = host.lower().rstrip('.')
     if only:
-        return (method, host, port) == ('CONNECT', only, 443)
+        return method == 'CONNECT' and host in only and port == 443
     if port not in PORTS or not host or host.replace('.', '').isdigit() or ':' in host:
         return False  # Registries are named; literal addresses would bypass the list.
     if not re.fullmatch(r'[a-z0-9-]+(\.[a-z0-9-]+)*', host):
@@ -141,7 +141,7 @@ async def serve(client_reader, client_writer):
     host, port, path = target(method, uri, headers)
     if not is_allowed(method, host, port):
         record(client, method, host, port, 'denied')
-        advice = (f'this stack only lets HTTPS out to {ONLY_HOST}' if ONLY_HOST else
+        advice = (f'this stack only lets HTTPS out to {" and ".join(ONLY_HOSTS)}' if ONLY_HOSTS else
                   "add its domain to allow_domains in the run's skills config (AGENSH_ALLOW_DOMAINS)")
         body = f'agensh egress-filter: {host}:{port} is not on the allowlist; {advice}\n'.encode()
         client_writer.write(b'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n'
@@ -170,7 +170,7 @@ async def serve(client_reader, client_writer):
 
 async def main():
     server = await asyncio.start_server(handle, '0.0.0.0', LISTEN_PORT, limit=HEADER_LIMIT)
-    print(f'egress-filter listening on :{LISTEN_PORT}; allowed: {ONLY_HOST or ", ".join(DOMAINS)}',
+    print(f'egress-filter listening on :{LISTEN_PORT}; allowed: {", ".join(ONLY_HOSTS or DOMAINS)}',
           file=sys.stderr, flush=True)
     async with server:
         await server.serve_forever()

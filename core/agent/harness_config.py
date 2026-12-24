@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import secrets
 import shlex
+import stat
 import sys
 import urllib.request
 from functools import lru_cache
@@ -38,14 +39,21 @@ RETRY_MAX_DELAY_MS = 60000
 # placeholder. `subscription`: each worker's own, unmodified CLI is signed in with its owner's plan and talks to the
 # vendor itself; no part of Agensh sends, changes or reads those requests.
 MODEL_AUTHS = ('gateway', 'subscription')
-# The harnesses that can run on a subscription, with the one host their model requests go to.
-SUBSCRIPTION_HOSTS = {'claude': 'api.anthropic.com'}
+# The harnesses that can run on a subscription, with the only hosts they need: the model's and, for Codex, the one that
+# renews its login.
+SUBSCRIPTION_HOSTS = {'claude': ('api.anthropic.com',), 'codex': ('chatgpt.com', 'auth.openai.com')}
 # Where a container finds its owner's token: outside HOME and the workspace, which are archived, in a file the worker's
 # own user cannot read. Root's bridge gives the token to the CLI alone (subscription_environment).
 SUBSCRIPTION_TOKEN = Path('/run/agensh/model/subscription-token')
 # Where its owner keeps it on the host unless a run names another file (core/scripts/subscription.py writes it).
 SUBSCRIPTION_TOKEN_FILE = '~/.config/agensh/claude-oauth-token'
-# The stack's way out to that host (core/proxy/egress_filter.py, under the model proxy's service name).
+# Codex keeps a login (auth.json) that it renews itself, and one login is for one Codex at a time: each worker has its
+# own, in a directory of the host's (core/scripts/codex_logins.py) that only root can read. The worker's Codex works on
+# a copy, outside HOME, which is archived; what it renews is put back.
+CODEX_LOGINS = '~/.config/agensh/codex'
+CODEX_LOGIN = Path('/run/agensh/model/codex')
+CODEX_LOGIN_COPY = Path('/run/agensh/codex')
+# The stack's way out to those hosts (core/proxy/egress_filter.py, under the model proxy's service name).
 SUBSCRIPTION_PROXY = 'http://egress-proxy:3128'
 VERSION = re.compile(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?'
                      r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?')
@@ -87,10 +95,78 @@ def subscription_token(path=SUBSCRIPTION_TOKEN):
 
 
 def subscription_environment(environ=None, path=SUBSCRIPTION_TOKEN):
-    """What the bridge adds to the harness's environment, and to nothing else's: nothing with a gateway."""
-    if model_auth(environ) == 'gateway':
+    """What the bridge adds to the harness's environment, and to nothing else's: nothing with a gateway, or for Codex,
+    whose login is a file."""
+    environ = os.environ if environ is None else environ
+    if model_auth(environ) == 'gateway' or environ.get('AGENT_HARNESS') == 'codex':
         return {}
     return {'CLAUDE_CODE_OAUTH_TOKEN': subscription_token(path)}
+
+
+def codex_login(directory):
+    """The login `codex login` left in a directory, as a value and as text. Errors never quote its content. The
+    worker's own copy is read this way too, by root: no link is followed, and nothing but a small file is read."""
+    path = Path(directory) / 'auth.json'
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise ValueError(f'{path} is missing: core/scripts/subscription.py login codex makes it') from None
+    with os.fdopen(descriptor) as stream:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode) or status.st_mode & 0o077 or status.st_size > 1 << 20:
+            raise ValueError(f'{path} must be a file private to its owner (mode 600)')
+        text = stream.read()
+    try:
+        value = json.loads(text)
+        good = value['auth_mode'] == 'chatgpt' and all(
+            value['tokens'][name] and isinstance(value['tokens'][name], str)
+            for name in ('id_token', 'access_token', 'refresh_token'))
+    except (ValueError, KeyError, TypeError, RecursionError):
+        good = False
+    if not good:
+        raise ValueError(f'{path} does not hold a ChatGPT login of `codex login`')
+    return value, text
+
+
+def place_codex_login(codex_home):
+    """Give the worker's Codex its login: a copy that outlives HOME, which each generation begins empty, and a link to
+    it where Codex looks. Codex follows the link when it renews the login."""
+    copy = CODEX_LOGIN_COPY / 'auth.json'
+    if not os.path.lexists(copy):
+        write_private(copy, codex_login(CODEX_LOGIN)[1])
+    directory = open_private_directory(codex_home)
+    try:
+        temporary = f'.auth.json.{secrets.token_hex(4)}.tmp'
+        os.symlink(copy, temporary, dir_fd=directory)
+        os.replace(temporary, 'auth.json', src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
+def save_codex_login():
+    """Put a login that the worker's Codex has renewed back where the next run finds it, and say whether there was one:
+    the renewal ended the login it began with."""
+    if not os.path.lexists(CODEX_LOGIN_COPY / 'auth.json'):
+        return False  # no generation has begun
+    renewed, text = codex_login(CODEX_LOGIN_COPY)
+    kept, before = codex_login(CODEX_LOGIN)
+    if text == before or str(renewed.get('last_refresh') or '') <= str(kept.get('last_refresh') or ''):
+        return False
+    if renewed['tokens'].get('account_id') != kept['tokens'].get('account_id'):
+        raise ValueError("the worker's Codex login is of another account; it is not kept")
+    owner = CODEX_LOGIN.stat()
+    temporary = CODEX_LOGIN / f'.auth.json.{secrets.token_hex(4)}.tmp'
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, 'w') as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.fchown(stream.fileno(), owner.st_uid, owner.st_gid)
+        os.replace(temporary, CODEX_LOGIN / 'auth.json')
+    finally:
+        temporary.unlink(missing_ok=True)
+    return True
 
 
 def exact_version(value):

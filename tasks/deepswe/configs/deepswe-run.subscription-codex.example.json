@@ -1,0 +1,34 @@
+{
+  "suite": "deepswe-one-task.yaml",
+  "tasks_dir": "../../../.deepswe/one-task",
+  "run_dir": "../../../.deepswe/runs/subscription-codex-1",
+  "model_auth": "subscription",
+  "harness": "codex",
+  "harness_version": "0.174.0",
+  "provider": "openai",
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "low",
+  "max_prompt_tokens": 272000,
+  "max_output_tokens": 32000,
+  "deadline_seconds": 900,
+  "workers": [
+    2
+  ],
+  "single_trials": 1,
+  "team_trials": 1,
+  "max_active_workers": 2,
+  "worker_memory_mb": 4096,
+  "port_base": 62000,
+  "skills": [
+    "deadline",
+    "publish_nudge"
+  ],
+  "docker": [
+    "docker"
+  ],
+  "harbor": [
+    "uv",
+    "run",
+    "harbor"
+  ]
+}
