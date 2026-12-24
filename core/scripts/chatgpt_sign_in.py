@@ -18,6 +18,7 @@ Workers never get any of it. No token is printed, logged or put on a command lin
 
 import base64
 import contextlib
+import datetime
 import fcntl
 import hashlib
 import hmac
@@ -58,6 +59,7 @@ ANSWER_SECONDS = 180
 # How long before its end an access token is renewed. An expired one is answered with a 400 as often as a 401, so
 # nothing waits for that answer.
 RENEW_SECONDS = 600
+NOT_ELIGIBLE = 'subscription_sharing_user_not_eligible'
 # What the token endpoint says of a refresh token that is of no more use: only a new sign-in helps.
 SIGNED_OUT = {'invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired',
               'refresh_token_invalidated', 'refresh_token_reused'}
@@ -69,6 +71,20 @@ class SignInNeeded(ValueError):
 
 class Unavailable(OSError):
     """OpenAI could not be asked just now; what is saved stays as it is."""
+
+
+def moment(value):
+    """A time of an answer, as seconds or as a date (OpenAI does not say which), in seconds; None for no time."""
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            try:
+                value = datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
+            except ValueError:
+                return None
+            return value.replace(tzinfo=value.tzinfo or datetime.timezone.utc).timestamp()
+    return value if isinstance(value, (int, float)) else None
 
 
 def b64(data):
@@ -129,17 +145,19 @@ def verify_rs256(message, signature, key):
     return hmac.compare_digest(pow(int.from_bytes(signature, 'big'), exponent, modulus).to_bytes(size, 'big'), expected)
 
 
-def identity(id_token, client_id, nonce=None, keys=None):
-    """The claims of an ID token that OpenAI signed for this client and has not expired."""
+def identity(id_token, client_id, nonce=None, signed=True):
+    """The claims of an ID token that OpenAI signed for this client and has not expired. `signed` false leaves the
+    signature alone, which OpenID Connect allows for a token straight from the issuer over TLS (Core, 3.1.3.7)."""
     try:
         head, payload, signature = id_token.split('.')
         header, claims = json.loads(unb64(head)), json.loads(unb64(payload))
         if header['alg'] != 'RS256':
             raise ValueError('its algorithm is not RS256')
-        keys = keys if keys is not None else request(JWKS)[1]['keys']
-        key = next(key for key in keys if key.get('kid') == header['kid'] and key.get('kty') == 'RSA')
-        if not verify_rs256(f'{head}.{payload}'.encode(), unb64(signature), key):
-            raise ValueError('its signature is wrong')
+        if signed:
+            key = next(key for key in request(JWKS)[1]['keys']
+                       if key.get('kid') == header['kid'] and key.get('kty') == 'RSA')
+            if not verify_rs256(f'{head}.{payload}'.encode(), unb64(signature), key):
+                raise ValueError('its signature is wrong')
         audience = claims['aud'] if isinstance(claims['aud'], list) else [claims['aud']]
         if claims['iss'] != ISSUER or client_id not in audience:
             raise ValueError('it is not for this app')
@@ -150,6 +168,8 @@ def identity(id_token, client_id, nonce=None, keys=None):
         if not claims.get('sub'):
             raise ValueError('it names nobody')
         return claims
+    except Unavailable:
+        raise
     except (AttributeError, KeyError, StopIteration, TypeError) as error:
         raise ValueError(f'OpenAI\'s ID token cannot be used: {type(error).__name__}') from None
     except ValueError as error:
@@ -204,13 +224,20 @@ class Session:
             raise ValueError(f'{self.file} is damaged; sign in again after moving it away') from None
         return value if isinstance(value, dict) else {}
 
-    def save(self, value):
+    def save(self, value, publish=True):
+        """Keep the session; `publish` its access token to the stacks as well, if it is good for the plan."""
         write(self.file, json.dumps(value, indent=1) + '\n')
+        if not publish:
+            return
         token = value.get('access_token')
-        if token:
+        if token and PLAN_SCOPE in value.get('scopes', []):
             write(self.access / 'token', f"{token}\n{value['expires_at']:.0f}\n")
         else:
             (self.access / 'token').unlink(missing_ok=True)
+
+    def end(self, value):
+        """Drop the tokens. The registration stays: the next sign-in is this installation's again."""
+        self.save({key: value[key] for key in ('client_id', 'host_id', 'subject', 'email') if key in value})
 
     def forget(self):
         """Make the next sign-in register a new app; whoever is signed in is signed out first."""
@@ -226,10 +253,9 @@ class Session:
         scopes = str(answer.get('scope') or ' '.join(value.get('scopes', []))).split()
         lifetime = answer.get('expires_in')
         lifetime = lifetime if isinstance(lifetime, (int, float)) and lifetime > 0 else 3600
-        earliest = answer.get('earliest_refresh_at')
         return value | dict(access_token=answer['access_token'], refresh_token=answer['refresh_token'], scopes=scopes,
                             saved_at=time.time(), expires_at=time.time() + lifetime,
-                            earliest_refresh_at=earliest if isinstance(earliest, (int, float)) else None)
+                            earliest_refresh_at=moment(answer.get('earliest_refresh_at')))
 
     def refresh(self, margin=RENEW_SECONDS):
         """The saved session with an access token good for `margin` seconds more, renewed if need be."""
@@ -237,10 +263,9 @@ class Session:
             value = self.read()
             if not value.get('refresh_token'):
                 raise SignInNeeded('nobody has signed in with ChatGPT yet')
-            now = time.time()
-            if value.get('expires_at', 0) - now > margin:
-                return value
-            if now < (value.get('earliest_refresh_at') or 0) and now < value.get('expires_at', 0):
+            require_plan(value)
+            now, expires = time.time(), value.get('expires_at', 0)
+            if expires - now > margin or now < min(expires, value.get('earliest_refresh_at') or 0):
                 return value
             status, answer = request(TOKEN, dict(
                 grant_type='refresh_token', client_id=value['client_id'], refresh_token=value['refresh_token'],
@@ -248,12 +273,23 @@ class Session:
             if status != 200:
                 code = failure(answer)
                 if code in SIGNED_OUT:
-                    # The registration stays: the next sign-in is this installation's again.
-                    self.save({key: value[key] for key in ('client_id', 'host_id', 'subject', 'email') if key in value})
+                    self.end(value)
                     raise SignInNeeded(f'the ChatGPT sign-in has ended ({code})')
                 raise Unavailable(f'OpenAI did not renew the sign-in ({status} {code})')
             # Saved before anything else can fail: the refresh token before this one is spent.
             value = self.rotated(value, answer)
+            self.save(value, publish=False)
+            if answer.get('id_token'):
+                try:
+                    try:
+                        claims = identity(answer['id_token'], value['client_id'])
+                    except Unavailable:  # OpenAI's keys could not be had just now
+                        claims = identity(answer['id_token'], value['client_id'], signed=False)
+                    if claims['sub'] != value['subject']:
+                        raise ValueError('OpenAI renewed the sign-in for another account')
+                except ValueError as error:
+                    self.end(value)
+                    raise SignInNeeded(f'the ChatGPT sign-in has ended: {error}') from None
             self.save(value)
             require_plan(value)
             return value
@@ -366,8 +402,8 @@ def login(session, show, pasted=None, seconds=SIGN_IN_SECONDS):
             raise ValueError(f'OpenAI did not accept the sign-in ({status} {failure(answer)})')
         claims = identity(answer.get('id_token'), value['client_id'], nonce)
         if value.get('subject') and value['subject'] != claims['sub']:
-            raise ValueError(f'this installation is signed in as {value.get("email") or "another account"}; '
-                             'sign out first (subscription.py logout codex) to use another account')
+            raise ValueError(f'this installation is registered for {value.get("email") or "another account"}; '
+                             'to use another one, sign in with --register-again')
         value = session.rotated(value, answer) | dict(subject=claims['sub'], email=claims.get('email'))
         session.save(value)
         require_plan(value)
@@ -384,7 +420,7 @@ def logout(session):
             if status != 200:
                 raise Unavailable(f'OpenAI did not confirm the sign-out ({status} {failure(answer)}); try again, or '
                                   'disconnect the app in ChatGPT\'s settings, under Security and login')
-        session.save({key: value[key] for key in ('client_id', 'host_id') if key in value})
+        session.end(value)
 
 
 def models(value):
@@ -424,6 +460,12 @@ def ask(value, model):
         response = event.get('response')
         problem = (failure(event) or failure(response if isinstance(response, dict) else {})
                    or str(event.get('code') or event.get('detail') or '') or problem)
+    if problem == NOT_ELIGIBLE:
+        raise ValueError(
+            f'OpenAI does not let this ChatGPT account use its plan in other apps ({problem}). It does not say why: it '
+            'can be the plan, the workspace that was chosen at the sign-in, or a policy of OpenAI\'s or the '
+            'workspace\'s. Signing in again does not change it; another account or workspace may work (subscription.py '
+            'login codex --register-again)')
     raise ValueError(f'the plan did not answer: {problem or "the answer broke off"}')
 
 

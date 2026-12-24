@@ -162,8 +162,8 @@ def main():
             command.add_argument('--yes', action='store_true', help='codex: you have read the notice and agree')
             command.add_argument('--no-browser', action='store_true', help='codex: show the address without opening it')
             command.add_argument('--register-again', action='store_true',
-                                 help='codex: sign in as a new app, if the old registration is stuck; the old one '
-                                      'stays in ChatGPT\'s settings until you remove it there')
+                                 help='codex: sign out and register anew, for another account or workspace, or when '
+                                      'the old registration is stuck; the old one stays in ChatGPT\'s settings')
     args = parser.parse_args()
     try:
         if args.harness == 'codex':

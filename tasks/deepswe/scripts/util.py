@@ -122,9 +122,12 @@ def check_credentials(config: dict) -> None:
     """The credential of the run's `model_auth` (settings.py's CREDENTIAL_FILES), before anything starts."""
     plan = chatgpt_plan(config)
     if plan is not None:
-        available = plan.models(plan.Session().refresh())
+        session = plan.Session().refresh()
+        available = plan.models(session)
         if config["model"] not in available:
             raise ValueError(f"the ChatGPT plan has no model {config['model']}; it has " + ", ".join(available))
+        # The list does not say whether the account may use the plan here, or whether its limit is reached.
+        plan.ask(session, config["model"])
         return
     if config.get("model_auth", "gateway") == "subscription":
         harness_config = load_module("agensh_harness_config", ROOT / "core/agent/harness_config.py")

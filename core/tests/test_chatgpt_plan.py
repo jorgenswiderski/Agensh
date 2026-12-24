@@ -237,8 +237,42 @@ class SignIn(Case):
 
     def test_a_sign_in_without_the_plan_is_no_use(self):
         self.scope = 'openid profile email offline_access'
-        with self.assertRaisesRegex(sign_in.SignInNeeded, 'does not allow the use of the plan'):
+        for attempt in (self.login, self.session.refresh):
+            with self.assertRaisesRegex(sign_in.SignInNeeded, 'does not allow the use of the plan'):
+                attempt()
+        self.assertFalse((self.session.access / 'token').exists())  # no stack gets such a token
+
+    def test_a_renewal_that_loses_the_plan_or_the_account_ends_it(self):
+        for change, reason in ((dict(scope='openid'), 'does not allow'), (dict(claims=dict(sub='someone')), 'another account'),
+                               (dict(claims=dict(aud='oaiapp_2')), 'not for this app')):
+            self.scope, self.claims = sign_in.SCOPES, {}
             self.login()
+            self.expire()
+            self.scope, self.claims = change.get('scope', self.scope), change.get('claims', {})
+            with self.subTest(reason), self.assertRaisesRegex(sign_in.SignInNeeded, reason):
+                self.session.refresh()
+            self.assertFalse((self.session.access / 'token').exists())
+
+    def test_a_renewed_token_reaches_no_stack_before_it_is_checked(self):
+        self.login()
+        self.expire()
+        keys, published = self.server.answers['/jwks'][0], []
+
+        def answer(_):
+            published.append((self.session.access / 'token').read_text().split()[0])
+            return keys
+        self.server.answers['/jwks'] = [answer]
+        self.session.refresh()
+        self.assertEqual(published, ['access-1'])
+        self.assertEqual((self.session.access / 'token').read_text().split()[0], 'access-2')
+
+    def test_a_renewal_does_not_need_openais_keys(self):
+        self.login()
+        for claims, outcome in (({}, contextlib.nullcontext()), (dict(sub='someone'), self.assertRaises(sign_in.SignInNeeded))):
+            self.expire()
+            self.claims = claims
+            with mock.patch.object(sign_in, 'JWKS', 'http://127.0.0.1:1/jwks'), outcome:
+                self.assertEqual(self.session.refresh()['access_token'], 'access-2')
 
     def expire(self, **values):
         self.session.save(self.session.read() | dict(expires_at=time.time() + 60) | values)
@@ -259,6 +293,9 @@ class SignIn(Case):
         self.login()
         self.expire(earliest_refresh_at=time.time() + 30)
         self.assertEqual(self.session.refresh()['access_token'], 'access-1')
+        for value, seconds in ((90, 90), ('90', 90), ('1970-01-01T00:01:30Z', 90), ('1970-01-01T01:01:30+01:00', 90),
+                               ('1970-01-01T00:01:30', 90), ('soon', None), (None, None)):
+            self.assertEqual(sign_in.moment(value), seconds, value)
         self.expire(earliest_refresh_at=time.time() - 1)
         self.assertEqual(self.session.refresh()['access_token'], 'access-2')
 
@@ -301,7 +338,7 @@ class SignIn(Case):
             sign_in.logout(self.session)
         self.assertIn('refresh_token', self.session.read())
         sign_in.logout(self.session)
-        self.assertEqual(set(self.session.read()), {'client_id', 'host_id'})
+        self.assertEqual(set(self.session.read()), {'client_id', 'host_id', 'subject', 'email'})
         self.assertIn(b'token=refresh-1', self.server.requests('/revoke')[1]['body'])
 
     def test_registering_again_is_a_new_app_on_the_same_host(self):
@@ -316,7 +353,8 @@ class SignIn(Case):
         self.server.answers['/v1/responses'] = [(200, done, ''), (200, failed, ''), (429, dict(error=dict(code=LIMIT))),
                                                 (200, b'data: {"type":"response.created"}\n\n', '')]
         sign_in.ask(value, 'model')
-        for reason in (LIMIT, LIMIT, 'broke off'):
+        self.server.answers['/v1/responses'].insert(-1, (403, dict(error=dict(code=sign_in.NOT_ELIGIBLE))))
+        for reason in (LIMIT, LIMIT, 'another account or workspace', 'broke off'):
             with self.assertRaisesRegex(ValueError, reason):
                 sign_in.ask(value, 'model')
         self.server.answers['/v1/models'] = [(200, dict(models=[dict(slug='a', visibility='list'),
@@ -428,6 +466,14 @@ class Proxy(Case):
         for thread in self.ask_in:
             thread.join(20)
         self.assertEqual(len(self.sent()), 2 + 5)
+
+    def test_a_list_of_models_neither_waits_nor_tries(self):
+        self.server.answers['/v1/models'] = [(200, dict(models=[]))]
+        self.plan.pause = 60
+        self.plan.limited()
+        until_then = self.plan.until
+        self.assertEqual(self.ask('/v1/models', 'GET')[0], 200)
+        self.assertEqual(self.plan.until, until_then)
 
     def test_a_limit_is_seen_wherever_the_bytes_are_cut(self):
         for size in (1, 7, 100, len(LIMITED)):

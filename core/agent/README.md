@@ -140,11 +140,16 @@ The two vendors allow this in different ways, so the two work differently. What 
   runner renews it while the stacks run. Workers, skill agents and their images get none of it.
 - **What the proxy lets through.** Requests of this stack to `/v1/responses` and `/v1/models` at
   `api.openai.com`, without the fields a plan refuses. Codex's own sub-agents and remote compaction are
-  off, because a plan does not take their requests.
+  off, because a plan does not take their requests. The proxy does not tell callers apart: whatever runs
+  on the stack's own network can use it, which is the workers, the skill agents and the stack's services.
 - **Limits.** At the plan's limit the proxy holds the whole team's requests, and one of them tries again
   every 5 minutes. If the sign-in ends during a run, the team waits for a new `login codex`. Both are in
   the proxy's log (`[chatgpt-plan]`). If you have allowed apps to use ChatGPT credits, use beyond the
   plan's limit can cost money: see your [usage settings](https://chatgpt.com/settings/usage).
+- **Which accounts.** OpenAI documents this for Go, Plus, Pro and Business, and decides per account. Some
+  accounts are refused (`subscription_sharing_user_not_eligible`), paid ones among them, although the
+  sign-in works and lists models. Signing in again does not change that. `check codex` finds out, and a
+  run asks before it starts. For another account or workspace: `login codex --register-again`.
 - **The terms.** OpenAI's rules are for an app that uses its own user's plan on that user's machine. That
   a local proxy may serve that user's own team of workers is this fork's reading; OpenAI has not
   reviewed it.

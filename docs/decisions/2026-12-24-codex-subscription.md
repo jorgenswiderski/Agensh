@@ -32,3 +32,10 @@ Personal loosenings in force: none.
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** cost
 - **Work-up:** Within the plan's limits a run costs nothing more. If the owner has let apps use ChatGPT credits, use beyond the limits spends them, and automatic purchases can add more. A. `login codex` says so and asks before it signs in. B. Only document it. A wins: the workers run unattended.
+
+### 6. Found in review: anything on the stack's network can use the plan through the proxy
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** data and exposure
+- **Work-up:** A. Keep it so and say it in the docs: the network is the stack's own, no CI job or port of the host joins it, and the workers, who run the least trusted code there, are the ones meant to use the plan. B. Give each worker a secret the proxy checks: it would keep out the stack's own services only (Gitea, Mattermost and the like), since a worker can read its own secret. A wins.
+- **Finding on:** entry 3

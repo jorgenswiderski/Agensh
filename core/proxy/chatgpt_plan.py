@@ -106,8 +106,9 @@ class Plan:
         except (OSError, ValueError):
             return None
 
-    def ready(self, wanted):
-        """The access token, once the plan can take a request; None when the request is no longer `wanted()`."""
+    def ready(self, wanted, asks=True):
+        """The access token, once the plan can take a request; None when the request is no longer `wanted()`. One that
+        `asks` a model waits for the end of the plan's limit, and may be the one that finds out."""
         while True:
             token = self.token()
             with self.lock:
@@ -117,8 +118,8 @@ class Plan:
                              '[chatgpt-plan] the sign-in has run out: the team\'s requests wait for a new one '
                              '(core/scripts/subscription.py login codex, on the host)')
                 now = time.monotonic()
-                if token and self.until <= now:
-                    if self.until:
+                if token and (self.until <= now or not asks):
+                    if self.until and asks:
                         self.until = now + TRY_SECONDS
                     return token
             if not wanted():

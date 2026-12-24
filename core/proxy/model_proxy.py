@@ -1086,7 +1086,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         while True:
             if PLAN is not None:
                 held = time.monotonic()
-                token = PLAN.ready(self._client_connected)
+                token = PLAN.ready(self._client_connected, asks=self.command == 'POST')
                 deadline += time.monotonic() - held  # waiting for the plan is no part of the request's own time
                 if token is None:
                     log(f"[proxy {rid}] CLIENT GONE while its request waited for the plan")

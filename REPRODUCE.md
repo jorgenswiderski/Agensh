@@ -768,7 +768,8 @@ uv run agensh-deepswe run --run-dir ../../.deepswe/runs/subscription-1       # u
 
 For Codex on your ChatGPT plan, sign in with `python3 core/scripts/subscription.py login codex`, and
 start from `configs/deepswe-run.subscription-codex.example.json`, whose `run_dir` is
-`.deepswe/runs/subscription-codex-1`. The other commands are the same.
+`.deepswe/runs/subscription-codex-1`. The other commands are the same. OpenAI refuses some accounts, paid
+ones among them; the sign-in ends with a small request that tells.
 
 Either one is two workers on one task for up to 15 minutes, on a host where you can use Docker
 without `sudo` and have about 12 GiB of memory free. To go further, change `model`,
