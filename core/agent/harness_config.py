@@ -121,7 +121,7 @@ def codex_login(directory):
         good = value['auth_mode'] == 'chatgpt' and all(
             value['tokens'][name] and isinstance(value['tokens'][name], str)
             for name in ('id_token', 'access_token', 'refresh_token'))
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         good = False
     if not good:
         raise ValueError(f'{path} does not hold a ChatGPT login of `codex login`')

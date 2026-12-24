@@ -90,8 +90,8 @@ class Login(Case):
     def test_what_is_not_a_login_is_refused_and_not_quoted(self):
         for content in (value(auth_mode='apikey'), value(tokens=dict(id_token='id_token-1')), value(tokens=None),
                         value(tokens=value()['tokens'] | dict(refresh_token='')), ['refresh_token-1'],
-                        '{"refresh_token-1'):
-            with self.subTest(content):
+                        '{"refresh_token-1', '[' * 200000):
+            with self.subTest(str(content)[:80]):
                 keep(self.directory, content)
                 self.refused('does not hold a ChatGPT login')
 
@@ -327,7 +327,7 @@ class Host(Case):
         self.host(1)
         failed = 'print(json.dumps(dict(type="turn.failed", error=dict(message="limit reached"))))'
         for script, reason in ((failed, 'limit reached'), ('sys.exit("broken")', 'broken'), ('', 'said nothing')):
-            with self.subTest(reason), self.assertRaisesRegex(ValueError, f'login 1 got no answer: .*{reason}'):
+            with self.subTest(reason), self.assertRaisesRegex(ValueError, f'login 1 got no answer: .*{reason}(.|\n)*--workers 1`'):
                 codex_logins.check(self.codex(script), self.logins / '1')
 
     def test_logout_is_codexs_own(self):
