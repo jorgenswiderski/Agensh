@@ -6,8 +6,9 @@
 
 `claude setup-token` is Claude Code's own way to sign in where no browser can open, such as a container: it
 prints a token for a year, for this plan's use of Claude Code alone. This keeps it in a file that only you can read
-(~/.config/agensh/claude-oauth-token, or --file); a run mounts the file into its own workers and nothing else. The
-token is never printed, and never put on a command line. It is for your own runs: do not share the file.
+(~/.config/agensh/claude-oauth-token, or --file); a run mounts the file into its own workers and nothing else. This
+script does not print the token or put it on a command line, but `claude setup-token` shows it in your terminal: clear
+the scrollback if others can see it. The token is for your own runs: do not share the file.
 """
 
 import argparse

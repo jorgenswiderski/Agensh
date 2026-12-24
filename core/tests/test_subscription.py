@@ -133,15 +133,12 @@ class Stack(unittest.TestCase):
         self.assertNotIn('subscription', self.render())
 
     def test_no_part_of_a_subscription_stack_has_the_gateway(self):
-        for benchmark in ('deepswe', 'programbench', 'software_project_example'):
-            for network in generator.NETWORK_MODES:
-                with self.subTest(benchmark=benchmark, network=network):
-                    text = self.render(benchmark, AGENSH_MODEL_AUTH='subscription', AGENSH_NETWORK=network)
-                    for name in ('ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'UPSTREAM', 'env_file', 'model_proxy'):
-                        self.assertNotIn(name, text)
-                    proxy = self.service(text, 'egress-proxy')
-                    self.assertIn('ALLOW_REGISTRIES: "0"', proxy)
-                    self.assertIn('ALLOW_DOMAINS: "api.anthropic.com"', proxy)
+        for network in generator.NETWORK_MODES:
+            with self.subTest(network=network):
+                text = self.render(AGENSH_MODEL_AUTH='subscription', AGENSH_NETWORK=network)
+                for name in ('ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'UPSTREAM', 'env_file', 'model_proxy'):
+                    self.assertNotIn(name, text)
+                self.assertIn('ONLY_HOST: "api.anthropic.com"', self.service(text, 'egress-proxy'))
 
     def test_the_workers_alone_mount_the_token_and_read_only(self):
         text = self.render(AGENSH_MODEL_AUTH='subscription')
@@ -160,6 +157,11 @@ class Stack(unittest.TestCase):
         self.assertIn('ALLOW_DOMAINS: "${AGENSH_ALLOW_DOMAINS:-},api.anthropic.com"', self.service(allowlist, 'egress-filter'))
         self.assertNotIn('HTTPS_PROXY', open_)
 
+    def test_a_benchmark_whose_scripts_expect_a_gateway_is_refused(self):
+        for benchmark in ('programbench', 'software_project_example'):
+            with self.subTest(benchmark), self.assertRaisesRegex(ValueError, f'{benchmark} cannot run on a subscription'):
+                self.render(benchmark, AGENSH_MODEL_AUTH='subscription')
+
     def test_what_needs_the_model_proxy_is_refused(self):
         for environ, reason in ((dict(AGENT_HARNESS='codex', HARNESS_VERSION='0.174.0'), 'codex'),
                                 (dict(AGENSH_MODEL_ROUTE='1'), 'AGENSH_MODEL_ROUTE'),
@@ -169,11 +171,19 @@ class Stack(unittest.TestCase):
                 self.render(**dict(AGENSH_MODEL_AUTH='subscription') | environ)
 
     def test_the_filter_lets_out_to_the_vendor_alone(self):
-        domains = egress_filter.allowed_domains('api.anthropic.com', registries=False)
-        self.assertTrue(egress_filter.is_allowed('api.anthropic.com', 443, domains))
-        for host in ('pypi.org', 'anthropic.com', 'claude.ai', 'api.anthropic.com.example.org'):
-            self.assertFalse(egress_filter.is_allowed(host, 443, domains), host)
-        self.assertTrue(egress_filter.is_allowed('pypi.org', 443, egress_filter.allowed_domains('')))
+        def allowed(method, host, port):
+            return egress_filter.is_allowed(method, host, port, only='api.anthropic.com')
+        self.assertTrue(allowed('CONNECT', 'api.anthropic.com', 443))
+        for request in (('CONNECT', 'pypi.org', 443), ('CONNECT', 'anthropic.com', 443), ('CONNECT', 'claude.ai', 443),
+                        ('CONNECT', 'x.api.anthropic.com', 443), ('CONNECT', 'api.anthropic.com.example.org', 443),
+                        ('CONNECT', 'api.anthropic.com', 80), ('GET', 'api.anthropic.com', 80),
+                        ('GET', 'api.anthropic.com', 443)):
+            self.assertFalse(allowed(*request), request)
+
+    def test_the_allowlist_is_as_before(self):
+        self.assertTrue(egress_filter.is_allowed('CONNECT', 'pypi.org', 443))
+        self.assertTrue(egress_filter.is_allowed('GET', 'deb.debian.org', 80))
+        self.assertFalse(egress_filter.is_allowed('CONNECT', 'api.anthropic.com', 443))
 
 
 class SkillAgents(Case):

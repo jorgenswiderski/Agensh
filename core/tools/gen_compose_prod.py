@@ -46,6 +46,7 @@ DEFAULT_PROFILE = dict(
     router_environment={},              # more router environment
     secret_service_environment={},      # more identity service environment
     host_gateway=True,                  # workers and routers resolve host.docker.internal
+    subscription=False,                 # its runner can sign workers in with their owner's plan (AGENSH_MODEL_AUTH)
     act_runner=False,                   # may run a Gitea Actions runner (only with AGENSH_CI_GATE, see ACT_RUNNER)
     subnets={},                         # fixed subnets for the default/egress/edge networks
     public_port_variable=None,          # env-file variable naming an extra published Gitea port
@@ -516,8 +517,7 @@ __PROXY_OPTIONS__    cgroup_parent: __SLICE__
     environment:
       LISTEN_PORT: "3128"
       PYTHONUNBUFFERED: "1"
-      ALLOW_REGISTRIES: "0"
-      ALLOW_DOMAINS: "__VENDOR_HOST__"
+      ONLY_HOST: "__VENDOR_HOST__"
     volumes:
       - ../proxy:/opt/proxy:ro
     command: ["python3", "/opt/proxy/egress_filter.py"]
@@ -743,11 +743,14 @@ def proxy_service(profile, slice_name, raw_routes=False, vendor=None):
                  .replace('__SLICE__', slice_name))
 
 
-def subscription_vendor(harness, environ):
+def subscription_vendor(benchmark, profile, harness, environ):
     """The model vendor's host when the stack runs on its owner's subscription, else None. What only the model
     proxy can do, which such a stack does not have, is refused rather than ignored."""
     if model_auth(environ) == 'gateway':
         return None
+    if not profile['subscription']:
+        raise ValueError(f'{benchmark} cannot run on a subscription yet (its scripts expect a gateway): '
+                         'use AGENSH_MODEL_AUTH=gateway')
     require_subscription_harness(harness)
     if flag(environ, 'AGENSH_MODEL_ROUTE'):
         raise ValueError("a subscription is for the workers' own CLIs: the project's model calls "
@@ -776,7 +779,7 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
     if harness not in HARNESSES:
         raise ValueError('AGENT_HARNESS must be ' + ', '.join(HARNESSES))
     workers_var = profile['workers_variable']
-    vendor = subscription_vendor(harness, environ)
+    vendor = subscription_vendor(benchmark, profile, harness, environ)
     count = workers if workers is not None else int(environ.get(workers_var) or 0)
     if count < 1:
         raise ValueError(f'At least one worker is required (--workers or {workers_var})')

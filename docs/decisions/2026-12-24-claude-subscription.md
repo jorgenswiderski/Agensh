@@ -7,7 +7,7 @@ Personal loosenings in force: none.
 - **Level:** Note
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** data and exposure
-- **Work-up:** A. `claude setup-token`: Claude Code's own sign-in for places without a browser; one file, valid for a year, limited to Claude Code; the owner makes it once. B. Copy the host's `~/.claude/.credentials.json` into the workers: nothing to set up, but its refresh token changes on use, so several workers would sign each other and the host out. C. A sign-in of Agensh's own: Anthropic's terms do not allow it. A wins: it is the documented way, and works for any number of workers.
+- **Work-up:** A. `claude setup-token`: Claude Code's own sign-in for places without a browser; one file, valid for a year, limited to Claude Code; the owner makes it once. B. Copy the host's `~/.claude/.credentials.json` into the workers: nothing to set up, but its refresh token changes on use, so several workers would sign each other and the host out. C. A sign-in of Agensh's own: Anthropic says sign-in "must complete through Anthropic's own flow". A wins: it is the documented way, and works for any number of workers. That a team of agents on one person's plan is within Anthropic's terms is this fork's reading; its pages do not mention one.
 
 ### 2. Name Agensh as the app in the workers' requests
 - **Level:** Confirm
@@ -19,7 +19,7 @@ Personal loosenings in force: none.
 - **Level:** Note
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** data and exposure
-- **Work-up:** A. Each worker's Claude Code connects to `api.anthropic.com` over its own TLS, and the `egress-proxy` service lets it reach that host alone: nothing of Agensh's handles the sign-in or the requests, and the workers stay offline otherwise. B. Send the requests through Agensh's model proxy with the token added there: keeps metering and token budgets, but Agensh would then pass subscription traffic on, which Anthropic's terms rule out. C. Give the workers the open internet: simplest, and it drops the isolation. A wins.
+- **Work-up:** A. Each worker's Claude Code connects to `api.anthropic.com` over its own TLS, and the `egress-proxy` service lets it reach that host alone: nothing of Agensh's handles the sign-in or the requests, and the workers stay offline otherwise. B. Send the requests through Agensh's model proxy with the token added there: keeps metering and token budgets, but Agensh would then handle the token and the requests, and Anthropic says developers may not "intermediate Claude.ai credentials or session tokens". C. Give the workers the open internet: simplest, and it drops the isolation. A wins.
 
 ### 4. At the plan's usage limit, workers wait for the reset
 - **Level:** Note

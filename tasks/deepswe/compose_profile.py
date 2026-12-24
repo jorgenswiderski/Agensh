@@ -25,6 +25,7 @@ PROFILE = dict(
     # Quick retirement lets a tester's release reopen a slot whose worker left early.
     secret_service_environment={'QUICK_RETIREMENT_SECONDS': '${QUICK_RETIREMENT_SECONDS:-600}'},
     host_gateway=False,
+    subscription=True,
     act_runner=False,
     # The host slice ProgramBench's host setup installs (tasks/programbench/docker/pbench.slice).
     slice='pbench.slice',

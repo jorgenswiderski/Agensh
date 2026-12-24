@@ -86,8 +86,8 @@ Copilot selector syntax is translated for Pi and Codex.
 ## Your own subscription instead of a gateway
 
 `AGENSH_MODEL_AUTH=subscription` signs the workers in with your own Claude plan (Pro, Max, Team or
-Enterprise); the default, `gateway`, is the model proxy with an API gateway's credential. Only Claude
-Code can run this way so far.
+Enterprise); the default, `gateway`, is the model proxy with an API gateway's credential. So far only
+Claude Code can run this way, and only DeepSWE's runner supports it: other stacks refuse the setting.
 
 - **What runs.** Each worker runs the unmodified Claude Code release it always runs, signed in with
   the token that `claude setup-token` made for you, and talks to `api.anthropic.com` itself, over TLS
@@ -97,8 +97,9 @@ Code can run this way so far.
 - **Where the token goes.** From your file (mode 600;
   [`core/scripts/subscription.py`](../scripts/subscription.py) writes it) into each worker as a
   read-only mount at `/run/agensh/model/subscription-token`, which the worker's user cannot read. The
-  root bridge gives it to Claude Code and the adapter that starts it, and to no other process. It is not in the image, the Compose file, a
-  command line, `settings.json`, or the archives of HOME and the workspace.
+  root bridge gives it to Claude Code and the adapter that starts it, and to no other process. It is not
+  in the image, the Compose file, a command line, `settings.json`, or the archives of HOME and the
+  workspace.
 - **What still can reach it.** Claude Code runs as the worker's user, so a worker's shell could read
   the token from that process's environment in `/proc`. Claude Code keeps it out of the commands it
   starts, and with the default `offline` network the only host outside the stack a worker can reach
@@ -110,9 +111,13 @@ Code can run this way so far.
   (`AGENSH_MAX_MODEL_TOKENS`) and no route for the project's own model calls (`AGENSH_MODEL_ROUTE`):
   both are the model proxy's, and a stack that asks for them is refused.
 - **Whose plan.** Yours, for your own runs. Anthropic's
-  [terms for Claude Code](https://code.claude.com/docs/en/legal-and-compliance) let you sign in to it
-  with your subscription, expect ordinary individual use, and do not let anyone run other people's
-  work on it. For a service, or a large benchmark, use an API gateway.
+  [page on this](https://code.claude.com/docs/en/legal-and-compliance) (read on 2026-12-24) says its rules
+  do not "prevent an end user from signing in to the unmodified Claude Code binary with their own Claude
+  subscription", that developers may not "route requests through Free, Pro, Max, or Ultra plan
+  credentials on behalf of their users" or "collect, store, or intermediate Claude.ai credentials or
+  session tokens", and that plan limits "assume ordinary, individual usage". This mode is built to fit
+  those sentences, but that is this fork's reading: the page does not mention teams of agents, and
+  Anthropic has not reviewed it. For a service, other people's work or a large benchmark, use a gateway.
 
 ## Settings
 
