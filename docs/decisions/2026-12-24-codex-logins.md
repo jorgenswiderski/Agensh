@@ -26,7 +26,7 @@ No sign-off was needed: 0 Decide, 0 Confirm, 7 Notes.
 - **Level:** Note
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** reliability; data and exposure
-- **Work-up:** A renewal ends the login that is on the host. A. The worker's root process looks every 15 seconds and at the end, and writes back only a newer login of the same account: a killed container loses at most the last seconds. B. Mount the host's file for the worker's user: simplest, but what the worker runs could then write into the owner's directory. C. Write back at the end only: a killed container signs the login out for good. A wins.
+- **Work-up:** A renewal ends the login that is on the host. A. The worker's root process looks every second and at the end, and writes back only a newer login of the same account: only a container killed within that second loses the login, and the owner then signs that worker in again. B. Mount the host's file for the worker's user: simplest, but what the worker runs could then write into the owner's directory. C. Write back at the end only: a killed container signs the login out for good. A wins.
 
 ### 5. At the plan's limit, workers wait for the reset
 - **Level:** Note

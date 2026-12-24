@@ -187,6 +187,8 @@ class Codex:
         if method == 'account/rateLimits/read':
             if self.resets is None:
                 raise RuntimeError('unknown')
+            if not self.resets:
+                return dict(rateLimits=dict(primary=dict(usedPercent=100, resetsAt=None), secondary=None))
             return dict(rateLimits=dict(primary=dict(usedPercent=100, resetsAt=self.resets),
                                         secondary=dict(usedPercent=60, resetsAt=self.resets + 90000)))
         if method == 'turn/start':
@@ -231,10 +233,12 @@ class Limit(Case):
         self.assertEqual(answer['result'], dict(stopReason='end_turn'))
 
     def test_an_unknown_reset_is_tried_again(self):
-        asked, waits, answer = self.asked(['usageLimitExceeded', 'usageLimitExceeded', None])
-        self.assertEqual(asked, ['task', 'account/rateLimits/read', codex_acp.GO_ON, 'account/rateLimits/read',
-                                 codex_acp.GO_ON])
-        self.assertEqual((waits, answer['result']), ([300, 300], dict(stopReason='end_turn')))
+        for resets in (None, 0):  # the plan's use cannot be read; it names no reset
+            with self.subTest(resets):
+                asked, waits, answer = self.asked(['usageLimitExceeded', 'usageLimitExceeded', None], resets)
+                self.assertEqual(asked, ['task', 'account/rateLimits/read', codex_acp.GO_ON, 'account/rateLimits/read',
+                                         codex_acp.GO_ON])
+                self.assertEqual((waits, answer['result']), ([300, 300], dict(stopReason='end_turn')))
 
     def test_a_cancelled_turn_does_not_go_on(self):
         asked, _, answer = self.asked(['usageLimitExceeded', None], resets=1700, cancelled=True)

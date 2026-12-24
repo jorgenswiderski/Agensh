@@ -129,7 +129,8 @@ def check(codex, directory, model=None):
         if event.get('type') in ('turn.failed', 'error'):
             problem = str((event.get('error') or {}).get('message') or event.get('message') or problem)
     problem = (problem or done.stderr.strip() or 'Codex said nothing')[-500:]
-    raise ValueError(f'Codex login {directory.name} got no answer: {problem}')
+    raise ValueError(f'Codex login {directory.name} got no answer: {problem}\nIf the login itself has ended, delete '
+                     f'{directory}/auth.json and run `subscription.py login codex` again')
 
 
 def logout(codex, directory):

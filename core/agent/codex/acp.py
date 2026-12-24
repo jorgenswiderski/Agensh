@@ -188,8 +188,8 @@ class Adapter(acp_adapter.Adapter):
             except (OSError, RuntimeError, TimeoutError) as error:
                 limits = {}
                 print('[codex-acp] plan usage unknown: ' + str(error), file=sys.stderr, flush=True)
-            resets = [window.get('resetsAt') or 0 for window in (limits.get('primary'), limits.get('secondary'))
-                      if window and window.get('usedPercent', 0) >= 100]
+            resets = [window['resetsAt'] for window in (limits.get('primary'), limits.get('secondary'))
+                      if window and window.get('usedPercent', 0) >= 100 and window.get('resetsAt')]
             print('[codex-acp] plan usage limit ' + json.dumps({'resetsAt': max(resets, default=None)}),
                   file=sys.stderr, flush=True)
             seconds = max(resets) + LIMIT_MARGIN - time.time() if resets else LIMIT_SECONDS

@@ -82,8 +82,9 @@ if not _child_uid_env or int(_child_uid_env) == 0:
 from worker_session import TurnState, own_directory
 from run_control import admitted
 from harness_config import install_instructions, model_auth, save_codex_login, subscription_environment
-# How often a login that Codex renews itself is looked at, on a ChatGPT plan.
-CODEX_LOGIN_SECONDS = 15
+# How often a login that Codex renews itself is looked at, on a ChatGPT plan. Until it is saved, a killed container
+# takes the only login that is still good with it.
+CODEX_LOGIN_SECONDS = 1
 # A standalone worker, such as a harness skill's agent, keeps its native conversation on
 # reconnect. Only team agents have a provisioned identity and participate in session refresh.
 turn_state = None

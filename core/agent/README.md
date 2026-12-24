@@ -142,7 +142,8 @@ supports a plan: other stacks refuse the setting. For both harnesses:
   worker mounts that directory at `/run/agensh/model/codex`, which the worker's user cannot read. Root puts
   a copy for that user outside HOME and the workspace, which are archived, and Codex finds it through a link
   in its home. When Codex renews the copy, the bridge puts the new login back into your directory within
-  about 15 seconds, and once more when the stack stops.
+  about a second. A container killed in that second takes the login with it: `check codex` then says what to
+  do.
 - **What can reach it.** Everything the worker runs can read its login, as everything your own Codex runs can
   read yours. A login is good for more than model requests: it can use Codex's cloud features and the apps you
   connected to ChatGPT.
