@@ -81,7 +81,9 @@ if not _child_uid_env or int(_child_uid_env) == 0:
     raise RuntimeError('worker sessions require an unprivileged ACP_CHILD_UID')
 from worker_session import TurnState, own_directory
 from run_control import admitted
-from harness_config import install_instructions, subscription_environment
+from harness_config import install_instructions, model_auth, save_codex_login, subscription_environment
+# How often a login that Codex renews itself is looked at, on a ChatGPT plan.
+CODEX_LOGIN_SECONDS = 15
 # A standalone worker, such as a harness skill's agent, keeps its native conversation on
 # reconnect. Only team agents have a provisioned identity and participate in session refresh.
 turn_state = None
@@ -795,6 +797,28 @@ def serve(client_sock, peer_id):
             active_clients.discard(client_sock)
             active_threads.discard(threading.current_thread())
 
+codex_login_error = None
+
+def keep_codex_login():
+    """Put a login that Codex renewed back on the host (harness_config.py). Codex may be writing it just now, and the
+    next look then finds it whole: a problem is reported once, for as long as it stays the same."""
+    global codex_login_error
+    try:
+        said = 'renewed Codex login saved' if save_codex_login() else None
+        codex_login_error = None
+    except (OSError, ValueError) as error:
+        said = f'the Codex login could not be saved ({error})'
+        if said == codex_login_error:
+            return
+        codex_login_error = said
+    if said:
+        sys.stderr.write(f'[acp-bridge] {said}\n')
+        sys.stderr.flush()
+
+def keep_codex_login_until_stopping():
+    while not bridge_stopping.wait(CODEX_LOGIN_SECONDS):
+        keep_codex_login()
+
 def shutdown(*_):
     bridge_stopping.set()
     try: server.close()
@@ -809,6 +833,9 @@ signal.signal(signal.SIGTERM, shutdown)
 signal.signal(signal.SIGINT, shutdown)
 server.settimeout(0.5)
 peer_counter = 0
+own_codex_login = os.environ.get('AGENT_HARNESS') == 'codex' and model_auth() == 'subscription'
+if own_codex_login:
+    threading.Thread(target=keep_codex_login_until_stopping, daemon=True).start()
 try:
     while not bridge_stopping.is_set():
         try:
@@ -854,6 +881,8 @@ finally:
                 if time.monotonic() >= settled:
                     unsafe = 'worker processes did not stop'
                     break
+        if own_codex_login:
+            keep_codex_login()  # a renewal lost here would sign this login out for good
         if unsafe:
             update_manifest(archive, status='failed', error=unsafe)
             raise RuntimeError(unsafe + '; preserve state')

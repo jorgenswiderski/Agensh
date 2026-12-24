@@ -9,7 +9,8 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harness_config import INFERENCE_MAX_RETRIES, REQUEST_TIMEOUT_MS, load_config, write_private
+from harness_config import (INFERENCE_MAX_RETRIES, REQUEST_TIMEOUT_MS, load_config, model_auth, place_codex_login,
+                            write_private)
 
 
 # The bridge's per-generation variables that the board server reads (core/agent/mcp/board.cjs).
@@ -31,7 +32,9 @@ def toml(value, prefix=()):
 
 def configure(mcp_config=None, deny_tools=None):
     settings = load_config()
-    base_url = (os.environ.get('CODEX_PROVIDER_BASE_URL') or os.environ['ANTHROPIC_BASE_URL']).rstrip('/')
+    subscription = model_auth() == 'subscription'
+    base_url = '' if subscription else os.environ.get('CODEX_PROVIDER_BASE_URL') or os.environ['ANTHROPIC_BASE_URL']
+    base_url = base_url.rstrip('/')
     if not base_url.endswith('/v1'):
         base_url += '/v1'
     if os.environ.get('CODEX_PROVIDER_WIRE_API', 'responses') != 'responses':
@@ -62,6 +65,13 @@ def configure(mcp_config=None, deny_tools=None):
             'stream_idle_timeout_ms': REQUEST_TIMEOUT_MS,
         }},
     }
+    if subscription:
+        # Signed in as its owner, Codex goes to OpenAI itself and gets the plan's models there. The apps and plugins of
+        # the owner's ChatGPT are not the worker's.
+        for key in ('model_provider', 'model_providers', 'model_catalog_json'):
+            del config[key]
+        config.update(forced_login_method='chatgpt', cli_auth_credentials_store='file')
+        config['features']['plugins'] = False
     verbosity = os.environ.get('CODEX_MODEL_VERBOSITY', '').strip()
     if verbosity:
         config['model_verbosity'] = verbosity
@@ -92,6 +102,8 @@ def configure(mcp_config=None, deny_tools=None):
         config['mcp_servers'] = servers
     codex_dir = Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex')))
     write_private(codex_dir / 'config.toml', '\n'.join(toml(config)) + '\n')
+    if subscription:
+        place_codex_login(codex_dir)
     return config
 
 

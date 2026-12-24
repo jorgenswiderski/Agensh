@@ -1,4 +1,5 @@
-"""Workers signed in with their owner's subscription: who gets the token, where requests can go, what is refused.
+"""Workers signed in with their owner's subscription: who gets the token, where requests can go, what is refused. The
+logins of Codex have tests of their own (test_codex_logins.py).
 
     python3 -m unittest discover -s core/tests
 """
@@ -24,6 +25,7 @@ from tasks.deepswe.scripts import settings as deepswe  # noqa: E402
 
 TOKEN = 'sk-ant-oat01-' + 'x' * 40
 SETTINGS = dict(AGENT_HARNESS='claude', HARNESS_VERSION='2.1.341', LLM_MODEL='claude-sonnet-5-6')
+CODEX = dict(AGENT_HARNESS='codex', HARNESS_VERSION='0.174.0', LLM_MODEL='gpt-6.2-sol')
 GATEWAY = dict(ANTHROPIC_BASE_URL='http://egress-proxy:4180', ANTHROPIC_API_KEY='local-proxy-team-worker1')
 
 
@@ -138,7 +140,7 @@ class Stack(unittest.TestCase):
                 text = self.render(AGENSH_MODEL_AUTH='subscription', AGENSH_NETWORK=network)
                 for name in ('ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'UPSTREAM', 'env_file', 'model_proxy'):
                     self.assertNotIn(name, text)
-                self.assertIn('ONLY_HOST: "api.anthropic.com"', self.service(text, 'egress-proxy'))
+                self.assertIn('ONLY_HOSTS: "api.anthropic.com"', self.service(text, 'egress-proxy'))
 
     def test_the_workers_alone_mount_the_token_and_read_only(self):
         text = self.render(AGENSH_MODEL_AUTH='subscription')
@@ -147,6 +149,19 @@ class Stack(unittest.TestCase):
         for worker in ('agent-worker1', 'agent-worker2'):
             self.assertIn(mounts[0], self.service(text, worker))
         self.assertTrue(all(line.endswith(':ro') for line in mounts))
+
+    def test_each_codex_worker_mounts_its_own_login_alone(self):
+        text = self.render(**CODEX, AGENSH_MODEL_AUTH='subscription')
+        for worker, other in (('worker1', 'worker2'), ('worker2', 'worker1')):
+            service = self.service(text, f'agent-{worker}')
+            self.assertRegex(service, rf'- \$\{{AGENSH_CODEX_LOGIN_{worker}:\?[^}}]*\}}:{harness_config.CODEX_LOGIN}\n')
+            self.assertNotIn(f'AGENSH_CODEX_LOGIN_{other}', service)
+        self.assertEqual(text.count('{AGENSH_CODEX_LOGIN_'), 2)
+        self.assertNotIn(str(harness_config.SUBSCRIPTION_TOKEN), text)
+        self.assertIn('ONLY_HOSTS: "chatgpt.com,auth.openai.com"', self.service(text, 'egress-proxy'))
+        allowlist = self.render(**CODEX, AGENSH_MODEL_AUTH='subscription', AGENSH_NETWORK='allowlist')
+        self.assertIn('ALLOW_DOMAINS: "${AGENSH_ALLOW_DOMAINS:-},chatgpt.com,auth.openai.com"',
+                      self.service(allowlist, 'egress-filter'))
 
     def test_the_way_out_by_network(self):
         offline, allowlist, open_ = (self.render(AGENSH_MODEL_AUTH='subscription', AGENSH_NETWORK=mode)
@@ -163,7 +178,8 @@ class Stack(unittest.TestCase):
                 self.render(benchmark, AGENSH_MODEL_AUTH='subscription')
 
     def test_what_needs_the_model_proxy_is_refused(self):
-        for environ, reason in ((dict(AGENT_HARNESS='codex', HARNESS_VERSION='0.174.0'), 'codex'),
+        for environ, reason in ((dict(AGENT_HARNESS='pi', HARNESS_VERSION='1.8.0'), 'pi cannot run'),
+                                (CODEX | dict(AGENSH_MAX_MODEL_TOKENS='1000'), 'AGENSH_MAX_MODEL_TOKENS'),
                                 (dict(AGENSH_MODEL_ROUTE='1'), 'AGENSH_MODEL_ROUTE'),
                                 (dict(AGENSH_MAX_MODEL_TOKENS='1000'), 'AGENSH_MAX_MODEL_TOKENS'),
                                 (dict(AGENSH_MODEL_AUTH='plan'), 'gateway or subscription')):
@@ -172,8 +188,9 @@ class Stack(unittest.TestCase):
 
     def test_the_filter_lets_out_to_the_vendor_alone(self):
         def allowed(method, host, port):
-            return egress_filter.is_allowed(method, host, port, only='api.anthropic.com')
+            return egress_filter.is_allowed(method, host, port, only=('api.anthropic.com', 'auth.anthropic.com'))
         self.assertTrue(allowed('CONNECT', 'api.anthropic.com', 443))
+        self.assertTrue(allowed('CONNECT', 'auth.anthropic.com', 443))
         for request in (('CONNECT', 'pypi.org', 443), ('CONNECT', 'anthropic.com', 443), ('CONNECT', 'claude.ai', 443),
                         ('CONNECT', 'x.api.anthropic.com', 443), ('CONNECT', 'api.anthropic.com.example.org', 443),
                         ('CONNECT', 'api.anthropic.com', 80), ('GET', 'api.anthropic.com', 80),
@@ -187,8 +204,8 @@ class Stack(unittest.TestCase):
 
 
 class SkillAgents(Case):
-    def spec(self, auth, **agent):
-        environment = dict(AGENT_HARNESS='claude') | (dict(AGENSH_MODEL_AUTH=auth) if auth else {})
+    def spec(self, auth, harness='claude', **agent):
+        environment = dict(AGENT_HARNESS=harness) | (dict(AGENSH_MODEL_AUTH=auth) if auth else {})
         host = DockerHost(RunConfig(data=self.directory, directory=self.directory / 'skills',
                                     agent=dict(image='image', environment=environment, **agent)))
         return host.agentic_env('lab', environment=dict(TASK='1'), mounts=[('/a', '/b', 'ro')])
@@ -200,6 +217,11 @@ class SkillAgents(Case):
         self.assertEqual(spec.environment['HTTPS_PROXY'], harness_config.SUBSCRIPTION_PROXY)
         self.assertEqual(spec.environment['TASK'], '1')
         self.assertNotIn(TOKEN, str(spec))
+
+    def test_codex_has_no_login_for_them(self):
+        with self.assertRaisesRegex(SkillError, 'only the team'):
+            self.spec('subscription', 'codex')
+        self.spec(None, 'codex')
 
     def test_a_missing_file_is_refused_and_a_gateway_needs_none(self):
         with self.assertRaisesRegex(SkillError, 'subscription_token_file'):
@@ -216,9 +238,12 @@ class DeepSWE(unittest.TestCase):
         self.assertEqual(deepswe.check_model_auth(value), 'subscription_token_file')
         self.assertEqual(value['subscription_token_file'], harness_config.SUBSCRIPTION_TOKEN_FILE)
 
+        self.assertIsNone(deepswe.check_model_auth(dict(model_auth='subscription', harness='codex')))
+
     def test_settings_of_the_other_way_are_refused(self):
         for value in (dict(model_auth='subscription', model_env_file='gateway.env'),
                       dict(model_auth='subscription', wire_model='alias'),
+                      dict(model_auth='subscription', harness='codex', subscription_token_file='token'),
                       dict(model_env_file='gateway.env', subscription_token_file='token'),
                       dict(model_auth='plan')):
             with self.subTest(value), self.assertRaises(ValueError):

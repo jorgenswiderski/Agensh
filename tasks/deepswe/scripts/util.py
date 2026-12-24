@@ -98,8 +98,19 @@ def git_environment() -> dict:
                       GIT_CONFIG_KEY_1="core.attributesFile", GIT_CONFIG_VALUE_1=os.devnull)
 
 
+def codex_logins():
+    return load_module("agensh_codex_logins", ROOT / "core/scripts/codex_logins.py")
+
+
 def check_credentials(config: dict) -> None:
-    """The credential file of the run's `model_auth` (settings.py's CREDENTIAL_FILES), before anything starts."""
+    """The credential of the run's `model_auth` (settings.py's CREDENTIAL_FILES), before anything starts."""
+    if config.get("model_auth", "gateway") == "subscription" and config["harness"] == "codex":
+        ready, needed = len(codex_logins().ready()), config["max_active_workers"]
+        if ready < needed:
+            raise ValueError(f"up to {needed} workers run at a time (max_active_workers), each with a Codex login of "
+                             f"its own, and {ready} are ready: core/scripts/subscription.py login codex "
+                             f"--workers {needed}")
+        return
     if config.get("model_auth", "gateway") == "subscription":
         harness_config = load_module("agensh_harness_config", ROOT / "core/agent/harness_config.py")
         harness_config.subscription_token(config["subscription_token_file"])

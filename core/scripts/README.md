@@ -7,7 +7,8 @@ the model proxy and egress filter in [`core/proxy/`](../proxy/README.md).
 | File | Responsibility |
 |---|---|
 | `compose.py` | Runs a Compose command with a minimal environment, so that only the profile (`--env-file`) decides what a stack is: Compose prefers the caller's environment to its env file, and a variable left over in a shell would silently replace the profile's value. The run's own variables (`AGENSH_RUN_START_MS`, and each `--forward NAME`) are passed on, through `sudo` when `--sudo` names one; no credential is put on a command line |
-| `subscription.py` | Signs a run's workers in with your own Claude subscription: `login` runs `claude setup-token` and keeps the token in a file only you can read, `check` makes one small request with it ([how it is used](../agent/README.md#your-own-subscription-instead-of-a-gateway)) |
+| `subscription.py` | Signs a run's workers in with your own plan: `login` runs `claude setup-token` and keeps the token in a file only you can read, `login codex` runs `codex login` once for each worker, `check` makes one small request with each sign-in, `logout codex` ends Codex's ([how they are used](../agent/README.md#your-own-subscription-instead-of-a-gateway)) |
+| `codex_logins.py` | The workers' Codex logins behind `subscription.py` and DeepSWE's runner: where they are, which are free, and the owner's own Codex run with one of them |
 | `render_check.sh` | Compares rendered prompts, profiles, and Compose files against a base Git ref via [`core/tools/render_snapshot.py`](../tools/render_snapshot.py); exit status 3 means the rendered outputs differ |
 
 What the harness does during a run beyond the worker loop (deadline reminders,

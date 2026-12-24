@@ -29,8 +29,8 @@ from .services import API, ServiceRequestError, error_context
 from .settings import PROMPTS, attempt_skills, harness_settings, worker_memory_mb
 from .state import runner_identity
 from .usage import SESSION_ARCHIVES, session_calls, skill_sessions, unrecorded_usage, usage_summary
-from .util import (ROOT, clean_environment, compose_environment, git_environment, load_module, now, render,
-                   sha256, write_json)
+from .util import (ROOT, clean_environment, codex_logins, compose_environment, git_environment, load_module, now,
+                   render, sha256, write_json)
 
 # The model settings a team's containers get, which a skill's agents get too; no credential is among them.
 MODEL_ENVIRONMENT = ("AGENSH_MODEL_AUTH", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
@@ -206,6 +206,7 @@ class TeamAttempt:
         self.settings = harness_settings(self.config)
         # Whether the workers' own CLIs are signed in with their owner's plan (settings.py's CREDENTIAL_FILES).
         self.subscription = self.config.get("model_auth", "gateway") == "subscription"
+        self.logins = None  # with Codex on a subscription: this attempt's, one for each worker
         self.git_env = git_environment()
 
     # ---- what the task's attempt defines (runner.py's Attempt)
@@ -304,7 +305,10 @@ class TeamAttempt:
         flags = self.images.get("copilot_flags", dict(effort="--reasoning-effort", no_remote=False))
         # The credential is a file either way, by its path: the model proxy reads the gateway's, and with a
         # subscription each worker mounts the owner's token for its own CLI.
-        if self.subscription:
+        if self.logins:
+            access = dict(AGENSH_MODEL_AUTH="subscription", **{
+                f"AGENSH_CODEX_LOGIN_worker{index}": str(path) for index, path in enumerate(self.logins.paths, 1)})
+        elif self.subscription:
             access = dict(AGENSH_MODEL_AUTH="subscription",
                           AGENSH_SUBSCRIPTION_TOKEN_FILE=config["subscription_token_file"])
         else:
@@ -331,7 +335,7 @@ class TeamAttempt:
             # name and the configured effort on every Messages request.
             common |= dict(UPSTREAM_ANTHROPIC_MODEL=config["wire_model"] or config["model"],
                            UPSTREAM_ANTHROPIC_EFFORT=config["reasoning_effort"])
-        elif self.settings.harness == "codex":
+        elif self.settings.harness == "codex" and not self.subscription:
             # The proxy holds Codex's tool outputs in Responses requests to the shared byte limit.
             common |= dict(UPSTREAM_AGENT_HARNESS="codex",
                            UPSTREAM_TOOL_OUTPUT_BYTES=str(self.settings.tool_output_bytes))
@@ -425,7 +429,7 @@ class TeamAttempt:
             skill_config=config_file, prompt_dirs=[PROMPTS], disabled=disabled)
         agent = dict(image=self.images["worker"]["id"], environment=self.model_environment,
                      cpus=task["cpus"], memory=f"{worker_memory_mb(self.config, task)}m")
-        if self.subscription:
+        if self.config.get("subscription_token_file"):
             agent["subscription_token_file"] = self.config["subscription_token_file"]
         # A scheduler may give the agents' network a subnet; Docker chooses one otherwise.
         if self.network_subnets.get("skills"):
@@ -788,6 +792,8 @@ class TeamAttempt:
                 if not port_free(port):
                     raise RuntimeError(f"Attempt port {port} is already in use")
             self.update(stage="compose")
+            if self.subscription and self.settings.harness == "codex":
+                self.logins = codex_logins().take(self.attempt["workers"])
             self.setup_compose()
             if self.commands.docker_capture("ps", "--all", "--quiet", "--filter",
                                            "label=com.docker.compose.project=" + self.attempt["project"]):
@@ -850,6 +856,9 @@ class TeamAttempt:
                                else dict(status="failed")))
                 if error is None:
                     error = cleanup_error
+            finally:
+                if self.logins:
+                    self.logins.release()
         if error is not None:
             raise error
         self.update(status="exported", finished_at=now())

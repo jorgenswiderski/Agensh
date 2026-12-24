@@ -86,10 +86,10 @@ The codebase is organized into three levels.
 | [`skills/`](skills/README.md) | Custom plugins | [skills/README.md](skills/README.md) |
 | [`tasks/`](tasks/README.md) | Task-specific scripts | [tasks/README.md](tasks/README.md) |
 
-## Running on your own Claude subscription
+## Running on your own Claude or ChatGPT plan
 
-This fork can run a team on your own Claude plan instead of an API gateway: each worker is the
-unmodified Claude Code, signed in as you. [How to start](REPRODUCE.md#on-your-own-claude-subscription),
+This fork can run a team on your own plan instead of an API gateway: each worker is the unmodified
+Claude Code or Codex, signed in as you. [How to start](REPRODUCE.md#on-your-own-claude-or-chatgpt-plan),
 and [what it does with your sign-in](core/agent/README.md#your-own-subscription-instead-of-a-gateway).
 
 ## Reproducing the experiments

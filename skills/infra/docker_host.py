@@ -663,6 +663,9 @@ class DockerHost(Host):
         )
         mounts = self.bridge_mounts(harness)
         if environment.get('AGENSH_MODEL_AUTH') == 'subscription':
+            if harness == 'codex':
+                raise SkillError("on a ChatGPT plan only the team's workers have a Codex login of their own: leave out "
+                                 'the skill that starts agents, or use a gateway')
             mounts.append((self.subscription_token_file(), SUBSCRIPTION_TOKEN, 'ro'))
             proxy = f"http://{(self.config.agent or {}).get('proxy') or MODEL_PROXY}:{SUBSCRIPTION_PORT}"
             environment.update(HTTPS_PROXY=proxy, https_proxy=proxy,
