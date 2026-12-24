@@ -236,7 +236,7 @@ def run_all(run_dir: Path, workers: list[int] | None = None, paired: bool = Fals
     if not plan["dataset_verified"]:
         raise ValueError("Inference requires the pinned download lock; use the download command to materialize the suite")
     prepared = load_prepared(run_dir, plan)
-    check_credentials(Path(plan["config"]["model_env_file"]))
+    check_credentials(plan["config"])
     selected = plan["config"]["workers"] if workers is None else workers
     if not selected or len(selected) != len(set(selected)):
         raise ValueError("Select distinct preplanned worker counts")

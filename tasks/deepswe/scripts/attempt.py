@@ -33,9 +33,9 @@ from .util import (ROOT, clean_environment, compose_environment, git_environment
                    sha256, write_json)
 
 # The model settings a team's containers get, which a skill's agents get too; no credential is among them.
-MODEL_ENVIRONMENT = ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "COPILOT_PROVIDER_TYPE",
-                     "COPILOT_PROVIDER_WIRE_MODEL", "COPILOT_EFFORT_FLAG", "COPILOT_NO_REMOTE_FLAG_ENABLED",
-                     "AGENT_DISABLE_WEB_SEARCH", "AGENT_EXPLICIT_MODEL", "JOBS")
+MODEL_ENVIRONMENT = ("AGENSH_MODEL_AUTH", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
+                     "COPILOT_PROVIDER_TYPE", "COPILOT_PROVIDER_WIRE_MODEL", "COPILOT_EFFORT_FLAG",
+                     "COPILOT_NO_REMOTE_FLAG_ENABLED", "AGENT_DISABLE_WEB_SEARCH", "AGENT_EXPLICIT_MODEL", "JOBS")
 # Shared with every runner: the run's clock, for the bridges and the identity service.
 run_control = load_module("agensh_run_control", ROOT / "core/common/run_control.py")
 # The wake-up ramp, as the run configuration has it (by default 30 seconds apart in the first hour, then 3).
@@ -204,6 +204,8 @@ class TeamAttempt:
         self.start_group = start_group
         self.network_subnets = dict(network_subnets or {})
         self.settings = harness_settings(self.config)
+        # Whether the workers' own CLIs are signed in with their owner's plan (settings.py's CREDENTIAL_FILES).
+        self.subscription = self.config.get("model_auth", "gateway") == "subscription"
         self.git_env = git_environment()
 
     # ---- what the task's attempt defines (runner.py's Attempt)
@@ -300,23 +302,31 @@ class TeamAttempt:
                     "MYSQL_ROOT_PASSWORD", "SECRET_SERVICE_INTERNAL_AUTH")}
         config, a = self.config, self.attempt
         flags = self.images.get("copilot_flags", dict(effort="--reasoning-effort", no_remote=False))
+        # The credential is a file either way, by its path: the model proxy reads the gateway's, and with a
+        # subscription each worker mounts the owner's token for its own CLI.
+        if self.subscription:
+            access = dict(AGENSH_MODEL_AUTH="subscription",
+                          AGENSH_SUBSCRIPTION_TOKEN_FILE=config["subscription_token_file"])
+        else:
+            access = dict(MODEL_ENV_FILE=config["model_env_file"], ANTHROPIC_API_KEY="local-proxy-no-auth",
+                          ANTHROPIC_BASE_URL="http://egress-proxy:4180")
         common = dict(PROFILE="data", DATA_ROOT=str(self.directory), ORG_NAME=self.ORG, REPOS="main",
-                      AGENT_IMAGE=self.images["worker"]["id"], MODEL_ENV_FILE=config["model_env_file"],
+                      AGENT_IMAGE=self.images["worker"]["id"],
                       AGENSH_WORKERS=str(a["workers"]), AGENSH_PROMPT_DIR=str(self.prompts),
                       ANTHROPIC_MODEL=config["model"], COPILOT_PROVIDER_TYPE=config["provider"],
                       COPILOT_PROVIDER_WIRE_MODEL=config["wire_model"],
                       COPILOT_EFFORT_FLAG=flags["effort"],
                       COPILOT_NO_REMOTE_FLAG_ENABLED="true" if flags["no_remote"] else "false",
                       AGENT_DISABLE_WEB_SEARCH="true", AGENT_EXPLICIT_MODEL="true",
-                      ANTHROPIC_API_KEY="local-proxy-no-auth", ANTHROPIC_BASE_URL="http://egress-proxy:4180",
                       # Copilot caps Messages output at 32000; the egress proxy raises it.
                       MESSAGES_MAX_TOKENS=str(config["max_output_tokens"]),
                       EDGE_HTTP_PORT=str(a["http_port"]), EDGE_MM_PORT=str(a["mm_port"]),
                       GITEA_ADMIN_USER="chairman", MATTERMOST_ADMIN_USER="mmadmin", EDGE_DOMAIN="localhost",
                       MATTERMOST_SITE_URL=f"http://localhost:{a['mm_port']}",
                       PROXY_IMAGE=self.prepared["infra"]["proxy"]["id"],
-                      JOBS=str(self.task["cpus"])) | self.task_variables() | self.settings.environment() | private
-        if self.settings.harness == "claude":
+                      JOBS=str(self.task["cpus"]))
+        common |= access | self.task_variables() | self.settings.environment() | private
+        if self.settings.harness == "claude" and not self.subscription:
             # Claude Code names the model as Anthropic does; the egress proxy sends the gateway's
             # name and the configured effort on every Messages request.
             common |= dict(UPSTREAM_ANTHROPIC_MODEL=config["wire_model"] or config["model"],
@@ -337,8 +347,9 @@ class TeamAttempt:
         profile = self.write_compose_variables()
         base = self.directory / "compose-base.yml"
         # The stack is rendered from this attempt's settings alone, not from the launching shell.
-        base.write_text(compose_generator.build(workers=a["workers"], benchmark=self.BENCHMARK,
-                                                settings=self.settings, environ={}))
+        base.write_text(compose_generator.build(
+            workers=a["workers"], benchmark=self.BENCHMARK, settings=self.settings,
+            environ=dict(AGENSH_MODEL_AUTH="subscription" if self.subscription else "gateway")))
         self.compose = self.commands.docker + ["compose", "--project-name", a["project"],
                         "--project-directory", str(ROOT / "core/docker"), "--env-file", str(profile),
                         "--file", str(base)]
@@ -384,8 +395,9 @@ class TeamAttempt:
                     raise ValueError("Forbidden host mount in worker: " + source)
         write_json(self.directory / "runtime.json", dict(
             task=self.task_key, workers=a["workers"], model=config["model"], provider=config["provider"],
-            wire_model=config["wire_model"], reasoning_effort=config["reasoning_effort"],
-            max_prompt_tokens=config["max_prompt_tokens"], max_output_tokens=config["max_output_tokens"],
+            wire_model=config["wire_model"], model_auth=config.get("model_auth", "gateway"),
+            reasoning_effort=config["reasoning_effort"], max_prompt_tokens=config["max_prompt_tokens"],
+            max_output_tokens=config["max_output_tokens"],
             budget=a["budget"], cpus_per_worker=self.task["cpus"], memory_mb_per_worker=memory,
             egress_network=self.egress_network, network_subnets=self.network_subnets,
             scheduling="task-paired" if self.start_group else "by-condition",
@@ -413,6 +425,8 @@ class TeamAttempt:
             skill_config=config_file, prompt_dirs=[PROMPTS], disabled=disabled)
         agent = dict(image=self.images["worker"]["id"], environment=self.model_environment,
                      cpus=task["cpus"], memory=f"{worker_memory_mb(self.config, task)}m")
+        if self.subscription:
+            agent["subscription_token_file"] = self.config["subscription_token_file"]
         # A scheduler may give the agents' network a subnet; Docker chooses one otherwise.
         if self.network_subnets.get("skills"):
             agent["subnet"] = self.network_subnets["skills"]

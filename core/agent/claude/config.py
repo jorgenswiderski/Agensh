@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harness_config import REQUEST_TIMEOUT_MS, load_config, write_private_json as write_private
+from harness_config import REQUEST_TIMEOUT_MS, load_config, model_auth, write_private_json as write_private
 
 # Keep Agensh in charge of peers and scheduling. Skills and local coding tools stay enabled.
 TOOLS = ('Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'NotebookEdit', 'Skill',
@@ -19,14 +19,25 @@ def config_dir():
     return Path(os.environ.get('CLAUDE_CONFIG_DIR', str(Path.home() / '.claude')))
 
 
-def native_environment(settings):
-    if os.environ.get('CLAUDE_PROVIDER_WIRE_API', 'messages') != 'messages':
-        raise ValueError('Claude Code requires the native Messages API')
+def model_access():
+    """Where requests go and how they are paid for. This is written to settings.json, which is archived: a
+    subscription's token is never here, the bridge gives it to the CLI's environment (acp.py)."""
+    if model_auth() == 'subscription':
+        # At a plan's usage limit the request waits for the reset instead of failing turn after turn until the
+        # router gives the events up. The requests say which app started the CLI, as other apps that run a user's
+        # own Claude Code do; without it they pass for a bare `claude --print`.
+        return {'CLAUDE_CODE_RETRY_WATCHDOG': '1', 'CLAUDE_CODE_ENTRYPOINT': 'agensh'}
     base = os.environ['ANTHROPIC_BASE_URL'].rstrip('/')
     if base.endswith('/v1'):
         base = base[:-3]
+    return {'ANTHROPIC_BASE_URL': base, 'ANTHROPIC_API_KEY': os.environ.get('ANTHROPIC_API_KEY', 'local-proxy-no-auth')}
+
+
+def native_environment(settings):
+    if os.environ.get('CLAUDE_PROVIDER_WIRE_API', 'messages') != 'messages':
+        raise ValueError('Claude Code requires the native Messages API')
     values = {
-        'ANTHROPIC_BASE_URL': base, 'ANTHROPIC_API_KEY': os.environ.get('ANTHROPIC_API_KEY', 'local-proxy-no-auth'),
+        **model_access(),
         'ANTHROPIC_MODEL': settings.model, 'ANTHROPIC_DEFAULT_HAIKU_MODEL': settings.model,
         'ANTHROPIC_DEFAULT_SONNET_MODEL': settings.model, 'ANTHROPIC_DEFAULT_OPUS_MODEL': settings.model,
         'ANTHROPIC_SMALL_FAST_MODEL': settings.model,

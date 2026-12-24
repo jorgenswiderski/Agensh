@@ -23,7 +23,9 @@ python3 core/tools/gen_compose_prod.py --benchmark programbench \
 - The generator's inputs come from `--env-file` (or, without it, the process environment): the
   team size (`--workers`, or the profile's variable), `AGENT_HARNESS` and the harness settings,
   `AGENSH_NETWORK` (`offline`, `open`, or `allowlist`; `AGENSH_RUN_NETWORK`, which a pack that
-  resolves the network per run writes, outranks it), `AGENSH_MODEL_ROUTE`, `AGENSH_HUMAN` (neither
+  resolves the network per run writes, outranks it), `AGENSH_MODEL_AUTH` (`gateway`, or `subscription`
+  for the owner's [own plan](../agent/README.md#your-own-subscription-instead-of-a-gateway), where the
+  benchmark's profile has `subscription=True`), `AGENSH_MODEL_ROUTE`, `AGENSH_HUMAN` (neither
   a worker's nor an administrator's account), `AGENSH_EVENT_CONTEXT`, `AGENSH_IMPORT_HISTORY`,
   `AGENSH_CI_GATE` with `AGENSH_REQUIRED_CHECKS` (`;`-separated) and `AGENSH_LABELS`,
   `AGENSH_EXTRA_MOUNTS`, `BOARD_ID`, `CHANNEL_NAME`, `WORKER_MEMORY` and `WORKER_CPUS`. With

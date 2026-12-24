@@ -11,7 +11,12 @@ so the proxy always runs the checkout's sources with every module it imports.
 | `model_proxy.py` | Relays model HTTP traffic to `UPSTREAM`: replaces the workers' placeholder key with the gateway's credential, removes unsupported fields, applies the request limits, retries selected failures, streams `text/event-stream` incrementally over HTTP/1.1 chunked encoding (buffering `/responses` only for active Codex Code Mode `functions.exec`/`functions.wait` items; an event larger than 1 MiB is passed on in pieces, unchanged and in its place), can raise the Messages output limit, meters usage, and logs per-call usage and timing |
 | `code_mode_limits.py` | Detects Codex Code Mode tool declarations (`has_code_mode_tools`), applies native Code Mode output defaults, and enforces the Codex tool-result UTF-8 byte ceiling |
 | `usage_meter.py` | Parses Responses, Chat Completions, and Anthropic Messages usage (JSON and SSE) and records per-agent JSONL metering without prompt content; the team's token budget |
-| `egress_filter.py` | Allowlist HTTP/HTTPS forward proxy for `AGENSH_NETWORK=allowlist` (package registries + `AGENSH_ALLOW_DOMAINS`, whose entries may be written as URLs or `*.domain`) with JSONL decision logging; a plain HTTP request goes to the host it was checked for, one per connection |
+| `egress_filter.py` | Allowlist HTTP/HTTPS forward proxy for `AGENSH_NETWORK=allowlist` (package registries + `AGENSH_ALLOW_DOMAINS`, whose entries may be written as URLs or `*.domain`) with JSONL decision logging; a plain HTTP request goes to the host it was checked for, one per connection. With `ONLY_HOST` it opens HTTPS tunnels to that one host and refuses everything else: the `egress-proxy` of a stack on a subscription |
+
+A stack that runs on its owner's [subscription](../agent/README.md#your-own-subscription-instead-of-a-gateway)
+has no model proxy. Its `egress-proxy` service runs `egress_filter.py` instead, on port 3128, and lets
+the workers' own Claude Code out to `api.anthropic.com` and nowhere else; it holds no credential and
+passes on TLS that it cannot read. The rest of this page is about the model proxy.
 
 ## What the proxy guarantees
 

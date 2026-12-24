@@ -22,12 +22,15 @@ COMMON_KEYS = {"suite", "tasks_dir", "run_dir", "model_env_file", "deadline_seco
                "wire_model", "harness", "harness_version", "copilot_version", "reasoning_effort",
                "max_prompt_tokens", "max_output_tokens", "workers", "max_active_workers", "port_base",
                "subnet_pool", "skills", "skill_config", "skill_params", "skill_disable", "docker", "harbor",
-               "images", "worker_memory_mb", "wake_schedule", "prices"}
+               "images", "worker_memory_mb", "wake_schedule", "prices", "model_auth", "subscription_token_file"}
 # The skill settings a task's runner takes from its caller, as ProgramBench's scripts do, by the key a run
 # configuration names each under: DeepSWE reads them when it downloads and when it plans a run (--skill-config
 # beside SKILL_CONFIG). Later commands run what the plan holds.
 SKILL_ENVIRONMENT = dict(skill_config="SKILL_CONFIG", skill_params="SKILL_PARAMS", skills="SKILLS",
                          skill_disable="SKILL_DISABLE")
+# How the run pays for the model (core/agent/harness_config.py's MODEL_AUTHS), with the setting that names each
+# one's credential file: an API gateway's, or the token of the owner's Claude subscription.
+CREDENTIAL_FILES = dict(gateway="model_env_file", subscription="subscription_token_file")
 # The prices of a model the locked price map does not list: US dollars per million tokens of each class.
 PRICE_KEYS = ("input", "cached_input", "cache_write", "output")
 # A setting whose alternative is gone: a 1-worker attempt is always a team of one. A configuration that
@@ -340,6 +343,23 @@ def check_model_settings(value: dict) -> None:
         raise ValueError("Claude Code supports low, medium, high, xhigh or max effort")
 
 
+def check_model_auth(value: dict) -> str:
+    """The run's `model_auth`, and the key of the credential file it needs. A setting that only the other one
+    reads is refused: a run that names both does not say who pays."""
+    auth = value.setdefault("model_auth", "gateway")
+    if auth not in CREDENTIAL_FILES:
+        raise ValueError("model_auth must be " + " or ".join(CREDENTIAL_FILES))
+    if auth == "subscription":
+        for key in ("model_env_file", "wire_model"):
+            if value.get(key):
+                raise ValueError(f"{key} is an API gateway's setting; leave it out with model_auth subscription")
+        value["model_env_file"] = None
+        value.setdefault("subscription_token_file", _harness_config().SUBSCRIPTION_TOKEN_FILE)
+    elif value.setdefault("subscription_token_file", None):
+        raise ValueError('subscription_token_file needs "model_auth": "subscription"')
+    return CREDENTIAL_FILES[auth]
+
+
 def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_skill_config: str,
                     prompt_dirs: list, minimum_deadline: int, skill_config: str | None = None) -> dict:
     """Read a run configuration (JSON or YAML), resolve its paths against the file's directory and
@@ -355,7 +375,8 @@ def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_
     if any(key in value for key in ("api_key", "token", "upstream_token")):
         raise ValueError("Put model credentials in model_env_file, not in run configuration")
     value = dict(value)
-    for key in ("tasks_dir", "run_dir", "model_env_file"):
+    credential = check_model_auth(value)
+    for key in ("tasks_dir", "run_dir", credential):
         if not value.get(key):
             raise ValueError(f"Configuration requires {key}")
         value[key] = str((path.parent / Path(value[key]).expanduser()).resolve())
@@ -372,7 +393,7 @@ def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_
         value["skill_config"] = skill_config_path(value["skill_config"], path.parent)
     if not isinstance(value.get("skill_params") or {}, dict):
         raise ValueError("skill_params must be an object")
-    for key in ("model", "wire_model", "tasks_dir", "run_dir", "model_env_file"):
+    for key in ("model", "wire_model", "tasks_dir", "run_dir", credential):
         if not isinstance(value[key], str) or "\n" in value[key] or "\r" in value[key]:
             raise ValueError(f"{key} must be a single-line string")
     workers = value["workers"]
@@ -410,6 +431,8 @@ def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_
     if not isinstance(value["images"], dict):
         raise ValueError("images must be an object")
     check_model_settings(value)
+    if value["model_auth"] == "subscription":
+        _harness_config().require_subscription_harness(value["harness"])
     try:
         harness_settings(value)
     except (ValueError, TypeError) as error:
@@ -423,7 +446,7 @@ def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_
     if "deadline_seconds" in value and (type(value["deadline_seconds"]) is not int
                                         or value["deadline_seconds"] <= minimum_deadline):
         raise ValueError(f"deadline_seconds must exceed {minimum_deadline}")
-    for path_key in ("run_dir", "model_env_file"):
+    for path_key in ("run_dir", credential):
         if Path(value[path_key]).is_relative_to(Path(value["tasks_dir"])):
             raise ValueError(f"{path_key} must be outside the benchmark task directory")
     return value

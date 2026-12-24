@@ -86,6 +86,12 @@ The codebase is organized into three levels.
 | [`skills/`](skills/README.md) | Custom plugins | [skills/README.md](skills/README.md) |
 | [`tasks/`](tasks/README.md) | Task-specific scripts | [tasks/README.md](tasks/README.md) |
 
+## Running on your own Claude subscription
+
+This fork can run a team on your own Claude plan instead of an API gateway: each worker is the
+unmodified Claude Code, signed in as you. [How to start](REPRODUCE.md#on-your-own-claude-subscription),
+and [what it does with your sign-in](core/agent/README.md#your-own-subscription-instead-of-a-gateway).
+
 ## Reproducing the experiments
 
 See [Reproduction guide](REPRODUCE.md): end-to-end reproduction guide for Agensh 1.5

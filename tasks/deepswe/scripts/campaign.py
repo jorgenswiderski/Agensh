@@ -92,6 +92,8 @@ def validate_recovery(plan: dict, parent_dir: Path, chain_length: int = 5) -> di
     for key in MODEL_SETTINGS:
         if plan['config'].get(key) != parent['config'].get(key):
             raise ValueError("Recovery changed the original model settings: " + key)
+    if plan['config'].get("model_auth", "gateway") != parent['config'].get("model_auth", "gateway"):
+        raise ValueError("Recovery changed how the original paid for the model: model_auth")
     # Nor the skills: a plan's come from its configuration and from the shell it was planned in.
     if not same_skill_settings(plan, parent):
         raise ValueError("Recovery changed the original skill settings")
@@ -192,7 +194,7 @@ def run_campaign(run_dir: Path, stagger_seconds: int = 300, evaluation_workers: 
     if not plan["dataset_verified"]:
         raise ValueError("Campaign requires the pinned dataset download lock")
     prepared = load_prepared(run_dir, plan)
-    check_credentials(Path(plan["config"]["model_env_file"]))
+    check_credentials(plan["config"])
     if type(evaluation_workers) is not int or evaluation_workers < 1:
         raise ValueError("evaluation_workers must be positive")
     chains = build_chains(plan, stagger_seconds, chain_length, rotate_repeats)

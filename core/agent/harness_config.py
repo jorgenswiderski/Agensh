@@ -34,6 +34,19 @@ REQUEST_TIMEOUT_MS = 600000
 INFERENCE_MAX_RETRIES = 5
 RETRY_BASE_DELAY_MS = 500
 RETRY_MAX_DELAY_MS = 60000
+# How workers pay for the model. `gateway`: the stack's model proxy holds an API gateway's credential and the workers a
+# placeholder. `subscription`: each worker's own, unmodified CLI is signed in with its owner's plan and talks to the
+# vendor itself; no part of Agensh sends, changes or reads those requests.
+MODEL_AUTHS = ('gateway', 'subscription')
+# The harnesses that can run on a subscription, with the one host their model requests go to.
+SUBSCRIPTION_HOSTS = {'claude': 'api.anthropic.com'}
+# Where a container finds its owner's token: outside HOME and the workspace, which are archived, in a file the worker's
+# own user cannot read. Root's bridge gives the token to the CLI alone (subscription_environment).
+SUBSCRIPTION_TOKEN = Path('/run/agensh/model/subscription-token')
+# Where its owner keeps it on the host unless a run names another file (core/scripts/subscription.py writes it).
+SUBSCRIPTION_TOKEN_FILE = '~/.config/agensh/claude-oauth-token'
+# The stack's way out to that host (core/proxy/egress_filter.py, under the model proxy's service name).
+SUBSCRIPTION_PROXY = 'http://egress-proxy:3128'
 VERSION = re.compile(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?'
                      r'(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?')
 # One variable per setting. ANTHROPIC_MODEL is deliberately not read: a shell that exports it for
@@ -46,6 +59,38 @@ ENV_FIELDS = {
     'output_tokens': ('OUTPUT_TOKENS',), 'tool_output_bytes': ('TOOL_OUTPUT_BYTES',),
     'compact_fraction': ('COMPACT_FRACTION',),
 }
+
+
+def model_auth(environ=None):
+    value = ((os.environ if environ is None else environ).get('AGENSH_MODEL_AUTH') or 'gateway').strip()
+    if value not in MODEL_AUTHS:
+        raise ValueError('AGENSH_MODEL_AUTH must be gateway or subscription')
+    return value
+
+
+def require_subscription_harness(harness):
+    if harness not in SUBSCRIPTION_HOSTS:
+        raise ValueError(f'{harness} cannot run on a subscription here; use ' + ' or '.join(SUBSCRIPTION_HOSTS))
+
+
+def subscription_token(path=SUBSCRIPTION_TOKEN):
+    """The token `claude setup-token` printed, from a file only its owner reads. Errors never quote its content."""
+    path = Path(path)
+    if not path.is_file():
+        raise ValueError(f'{path} is missing: save a token with core/scripts/subscription.py login')
+    if path.stat().st_mode & 0o077:
+        raise ValueError(f'{path} must be private to its owner (mode 600)')
+    token = path.read_text().strip()
+    if re.fullmatch(r'sk-ant-oat[0-9A-Za-z_-]{20,}', token) is None:
+        raise ValueError(f'{path} does not hold a token of `claude setup-token` (sk-ant-oat...)')
+    return token
+
+
+def subscription_environment(environ=None, path=SUBSCRIPTION_TOKEN):
+    """What the bridge adds to the harness's environment, and to nothing else's: nothing with a gateway."""
+    if model_auth(environ) == 'gateway':
+        return {}
+    return {'CLAUDE_CODE_OAUTH_TOKEN': subscription_token(path)}
 
 
 def exact_version(value):
