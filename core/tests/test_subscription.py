@@ -1,4 +1,5 @@
-"""Workers signed in with their owner's subscription: who gets the token, where requests can go, what is refused.
+"""Workers on their owner's subscription: who gets the token, where requests can go, what is refused. Codex's own
+part, the ChatGPT sign-in and the model proxy on it, is in test_chatgpt_plan.py.
 
     python3 -m unittest discover -s core/tests
 """
@@ -12,6 +13,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -24,6 +26,7 @@ from tasks.deepswe.scripts import settings as deepswe  # noqa: E402
 
 TOKEN = 'sk-ant-oat01-' + 'x' * 40
 SETTINGS = dict(AGENT_HARNESS='claude', HARNESS_VERSION='2.1.341', LLM_MODEL='claude-sonnet-5-6')
+CODEX = dict(AGENT_HARNESS='codex', HARNESS_VERSION='0.174.0', LLM_MODEL='gpt-6.3-astra')
 GATEWAY = dict(ANTHROPIC_BASE_URL='http://egress-proxy:4180', ANTHROPIC_API_KEY='local-proxy-team-worker1')
 
 
@@ -40,6 +43,7 @@ subscription = load('subscription', 'core/scripts/subscription.py')
 # acp.py imports its harness's own `config`.
 sys.modules['config'] = claude_config = load('config', 'core/agent/claude/config.py')
 claude_acp = load('claude_acp', 'core/agent/claude/acp.py')
+codex_config = load('codex_config', 'core/agent/codex/config.py')
 
 
 def executable(path, text):
@@ -81,8 +85,10 @@ class Token(Case):
 
     def test_the_harness_gets_it_only_on_a_subscription(self):
         self.assertEqual(harness_config.subscription_environment({}, self.token), {})
-        self.assertEqual(harness_config.subscription_environment(dict(AGENSH_MODEL_AUTH='subscription'), self.token),
+        plan = dict(AGENSH_MODEL_AUTH='subscription')
+        self.assertEqual(harness_config.subscription_environment(plan | dict(AGENT_HARNESS='claude'), self.token),
                          dict(CLAUDE_CODE_OAUTH_TOKEN=TOKEN))
+        self.assertEqual(harness_config.subscription_environment(plan | dict(AGENT_HARNESS='codex'), self.token), {})
 
 
 class ClaudeCode(Case):
@@ -148,6 +154,22 @@ class Stack(unittest.TestCase):
             self.assertIn(mounts[0], self.service(text, worker))
         self.assertTrue(all(line.endswith(':ro') for line in mounts))
 
+    def test_codex_goes_through_the_model_proxy_which_alone_has_the_plans_token(self):
+        for network in generator.NETWORK_MODES:
+            with self.subTest(network):
+                text = self.render(**CODEX, AGENSH_MODEL_AUTH='subscription', AGENSH_NETWORK=network)
+                proxy = self.service(text, 'egress-proxy')
+                self.assertIn('UPSTREAM: "https://api.openai.com"', proxy)
+                self.assertIn('UPSTREAM_PLAN_TOKEN_FILE: "/run/agensh/plan/token"', proxy)
+                self.assertIn(generator.PLAN_MOUNT, proxy)
+                for name in ('env_file', 'UPSTREAM_AUTH_TOKEN'):
+                    self.assertNotIn(name, proxy)
+                self.assertEqual(text.count('AGENSH_PLAN_TOKEN_DIR:?'), 1)
+                self.assertNotIn(str(harness_config.SUBSCRIPTION_TOKEN), text)
+                worker = self.service(text, 'agent-worker1')
+                self.assertIn('ANTHROPIC_API_KEY: "local-proxy-', worker)
+                self.assertIn('AGENSH_MODEL_AUTH: "subscription"', text)
+
     def test_the_way_out_by_network(self):
         offline, allowlist, open_ = (self.render(AGENSH_MODEL_AUTH='subscription', AGENSH_NETWORK=mode)
                                      for mode in ('offline', 'allowlist', 'open'))
@@ -163,7 +185,8 @@ class Stack(unittest.TestCase):
                 self.render(benchmark, AGENSH_MODEL_AUTH='subscription')
 
     def test_what_needs_the_model_proxy_is_refused(self):
-        for environ, reason in ((dict(AGENT_HARNESS='codex', HARNESS_VERSION='0.174.0'), 'codex'),
+        for environ, reason in ((dict(AGENT_HARNESS='pi', HARNESS_VERSION='1.8.0'), 'pi cannot run'),
+                                (CODEX | dict(AGENSH_MODEL_ROUTE='1'), 'AGENSH_MODEL_ROUTE'),
                                 (dict(AGENSH_MODEL_ROUTE='1'), 'AGENSH_MODEL_ROUTE'),
                                 (dict(AGENSH_MAX_MODEL_TOKENS='1000'), 'AGENSH_MAX_MODEL_TOKENS'),
                                 (dict(AGENSH_MODEL_AUTH='plan'), 'gateway or subscription')):
@@ -186,9 +209,25 @@ class Stack(unittest.TestCase):
         self.assertFalse(egress_filter.is_allowed('CONNECT', 'api.anthropic.com', 443))
 
 
+class Codex(Case):
+    def test_on_the_plan_it_leaves_out_what_the_plan_refuses(self):
+        self.environment(**CODEX, ANTHROPIC_BASE_URL='http://egress-proxy:4180')
+        gateway = self.configured()
+        os.environ['AGENSH_MODEL_AUTH'] = 'subscription'
+        plan = self.configured()
+        self.assertIs(plan['features'].pop('multi_agent_v2'), False)
+        self.assertEqual(plan['model_providers']['agensh'].pop('capabilities'), dict(remote_compaction='unsupported'))
+        self.assertEqual(plan, gateway)
+
+    def configured(self):
+        os.environ['CODEX_HOME'] = str(self.directory / 'codex')
+        codex_config.configure()
+        return tomllib.loads((self.directory / 'codex/config.toml').read_text())
+
+
 class SkillAgents(Case):
-    def spec(self, auth, **agent):
-        environment = dict(AGENT_HARNESS='claude') | (dict(AGENSH_MODEL_AUTH=auth) if auth else {})
+    def spec(self, auth, harness='claude', **agent):
+        environment = dict(AGENT_HARNESS=harness) | (dict(AGENSH_MODEL_AUTH=auth) if auth else {})
         host = DockerHost(RunConfig(data=self.directory, directory=self.directory / 'skills',
                                     agent=dict(image='image', environment=environment, **agent)))
         return host.agentic_env('lab', environment=dict(TASK='1'), mounts=[('/a', '/b', 'ro')])
@@ -200,6 +239,11 @@ class SkillAgents(Case):
         self.assertEqual(spec.environment['HTTPS_PROXY'], harness_config.SUBSCRIPTION_PROXY)
         self.assertEqual(spec.environment['TASK'], '1')
         self.assertNotIn(TOKEN, str(spec))
+
+    def test_codex_needs_no_token_of_its_own(self):
+        spec = self.spec('subscription', 'codex')
+        self.assertNotIn('HTTPS_PROXY', spec.environment)
+        self.assertNotIn(str(harness_config.SUBSCRIPTION_TOKEN), str(spec.mounts))
 
     def test_a_missing_file_is_refused_and_a_gateway_needs_none(self):
         with self.assertRaisesRegex(SkillError, 'subscription_token_file'):
@@ -215,11 +259,13 @@ class DeepSWE(unittest.TestCase):
         value = dict(model_auth='subscription')
         self.assertEqual(deepswe.check_model_auth(value), 'subscription_token_file')
         self.assertEqual(value['subscription_token_file'], harness_config.SUBSCRIPTION_TOKEN_FILE)
+        self.assertIsNone(deepswe.check_model_auth(dict(model_auth='subscription', harness='codex')))
 
     def test_settings_of_the_other_way_are_refused(self):
         for value in (dict(model_auth='subscription', model_env_file='gateway.env'),
                       dict(model_auth='subscription', wire_model='alias'),
                       dict(model_env_file='gateway.env', subscription_token_file='token'),
+                      dict(model_auth='subscription', harness='codex', subscription_token_file='token'),
                       dict(model_auth='plan')):
             with self.subTest(value), self.assertRaises(ValueError):
                 deepswe.check_model_auth(value)

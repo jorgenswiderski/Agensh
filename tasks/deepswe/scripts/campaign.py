@@ -13,7 +13,7 @@ import time
 from . import networks
 from .attempt import egress_network, host_lock, stop_on_signals
 from .state import attempt_state
-from .util import check_credentials, now, write_json
+from .util import check_credentials, model_access, now, write_json
 
 from .evaluate import evaluate_all
 from .prepare import Commands, load_prepared
@@ -213,7 +213,8 @@ def run_campaign(run_dir: Path, stagger_seconds: int = 300, evaluation_workers: 
     lock_name = ("agensh-deepswe-recovery-" + recovery['plan_sha256'] if recovery
                  else "agensh-deepswe-inference-" + pool.replace("/", "_") if pool
                  else "agensh-deepswe-inference")
-    with stop_on_signals(stop), host_lock(lock_name, "Another DeepSWE inference job is running"):
+    with stop_on_signals(stop), host_lock(lock_name, "Another DeepSWE inference job is running"), \
+            model_access(plan["config"]):
         if recovery:
             recovery = validate_recovery(plan, recover_from, chain_length)
             write_json(recover_from / 'recovery.json', dict(

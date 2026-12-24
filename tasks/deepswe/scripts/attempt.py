@@ -29,8 +29,8 @@ from .services import API, ServiceRequestError, error_context
 from .settings import PROMPTS, attempt_skills, harness_settings, worker_memory_mb
 from .state import runner_identity
 from .usage import SESSION_ARCHIVES, session_calls, skill_sessions, unrecorded_usage, usage_summary
-from .util import (ROOT, clean_environment, compose_environment, git_environment, load_module, now, render,
-                   sha256, write_json)
+from .util import (ROOT, chatgpt_plan, clean_environment, compose_environment, git_environment, load_module, now,
+                   render, sha256, write_json)
 
 # The model settings a team's containers get, which a skill's agents get too; no credential is among them.
 MODEL_ENVIRONMENT = ("AGENSH_MODEL_AUTH", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
@@ -302,14 +302,16 @@ class TeamAttempt:
                     "MYSQL_ROOT_PASSWORD", "SECRET_SERVICE_INTERNAL_AUTH")}
         config, a = self.config, self.attempt
         flags = self.images.get("copilot_flags", dict(effort="--reasoning-effort", no_remote=False))
-        # The credential is a file either way, by its path: the model proxy reads the gateway's, and with a
-        # subscription each worker mounts the owner's token for its own CLI.
-        if self.subscription:
+        # The credential is a file whatever it is, by its path: the model proxy reads a gateway's or a ChatGPT plan's,
+        # and with a Claude subscription each worker mounts the owner's token for its own CLI.
+        proxied = dict(ANTHROPIC_API_KEY="local-proxy-no-auth", ANTHROPIC_BASE_URL="http://egress-proxy:4180")
+        if plan := chatgpt_plan(config):
+            access = proxied | dict(AGENSH_MODEL_AUTH="subscription", AGENSH_PLAN_TOKEN_DIR=str(plan.Session().access))
+        elif self.subscription:
             access = dict(AGENSH_MODEL_AUTH="subscription",
                           AGENSH_SUBSCRIPTION_TOKEN_FILE=config["subscription_token_file"])
         else:
-            access = dict(MODEL_ENV_FILE=config["model_env_file"], ANTHROPIC_API_KEY="local-proxy-no-auth",
-                          ANTHROPIC_BASE_URL="http://egress-proxy:4180")
+            access = proxied | dict(MODEL_ENV_FILE=config["model_env_file"])
         common = dict(PROFILE="data", DATA_ROOT=str(self.directory), ORG_NAME=self.ORG, REPOS="main",
                       AGENT_IMAGE=self.images["worker"]["id"],
                       AGENSH_WORKERS=str(a["workers"]), AGENSH_PROMPT_DIR=str(self.prompts),
@@ -425,7 +427,7 @@ class TeamAttempt:
             skill_config=config_file, prompt_dirs=[PROMPTS], disabled=disabled)
         agent = dict(image=self.images["worker"]["id"], environment=self.model_environment,
                      cpus=task["cpus"], memory=f"{worker_memory_mb(self.config, task)}m")
-        if self.subscription:
+        if self.config.get("subscription_token_file"):
             agent["subscription_token_file"] = self.config["subscription_token_file"]
         # A scheduler may give the agents' network a subnet; Docker chooses one otherwise.
         if self.network_subnets.get("skills"):

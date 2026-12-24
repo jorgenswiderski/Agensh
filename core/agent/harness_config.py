@@ -35,11 +35,17 @@ INFERENCE_MAX_RETRIES = 5
 RETRY_BASE_DELAY_MS = 500
 RETRY_MAX_DELAY_MS = 60000
 # How workers pay for the model. `gateway`: the stack's model proxy holds an API gateway's credential and the workers a
-# placeholder. `subscription`: each worker's own, unmodified CLI is signed in with its owner's plan and talks to the
-# vendor itself; no part of Agensh sends, changes or reads those requests.
+# placeholder. `subscription`: their owner's own plan, in the way each vendor lets an app use it.
 MODEL_AUTHS = ('gateway', 'subscription')
-# The harnesses that can run on a subscription, with the one host their model requests go to.
+# Claude: each worker's own, unmodified CLI is signed in with the plan and talks to this host itself; no part of Agensh
+# sends, changes or reads those requests.
 SUBSCRIPTION_HOSTS = {'claude': 'api.anthropic.com'}
+# Codex: the owner signs in to this app with ChatGPT (core/scripts/chatgpt_sign_in.py), and the stack's model proxy adds
+# the access token to the workers' requests, as it does a gateway's (core/proxy/chatgpt_plan.py).
+SUBSCRIPTION_HARNESSES = (*SUBSCRIPTION_HOSTS, 'codex')
+# The app's name on OpenAI's consent page and in Codex's requests on the plan. This is a fork, so it does not call
+# itself Agensh alone, which is its upstream's name.
+APP_NAME = 'agensh-jorgenswiderski'
 # Where a container finds its owner's token: outside HOME and the workspace, which are archived, in a file the worker's
 # own user cannot read. Root's bridge gives the token to the CLI alone (subscription_environment).
 SUBSCRIPTION_TOKEN = Path('/run/agensh/model/subscription-token')
@@ -69,8 +75,8 @@ def model_auth(environ=None):
 
 
 def require_subscription_harness(harness):
-    if harness not in SUBSCRIPTION_HOSTS:
-        raise ValueError(f'{harness} cannot run on a subscription here; use ' + ' or '.join(SUBSCRIPTION_HOSTS))
+    if harness not in SUBSCRIPTION_HARNESSES:
+        raise ValueError(f'{harness} cannot run on a subscription here; use ' + ' or '.join(SUBSCRIPTION_HARNESSES))
 
 
 def subscription_token(path=SUBSCRIPTION_TOKEN):
@@ -87,8 +93,10 @@ def subscription_token(path=SUBSCRIPTION_TOKEN):
 
 
 def subscription_environment(environ=None, path=SUBSCRIPTION_TOKEN):
-    """What the bridge adds to the harness's environment, and to nothing else's: nothing with a gateway."""
-    if model_auth(environ) == 'gateway':
+    """What the bridge adds to the harness's environment, and to nothing else's: nothing with a gateway, or for a
+    harness whose requests the model proxy signs."""
+    environ = os.environ if environ is None else environ
+    if model_auth(environ) == 'gateway' or environ.get('AGENT_HARNESS') not in SUBSCRIPTION_HOSTS:
         return {}
     return {'CLAUDE_CODE_OAUTH_TOKEN': subscription_token(path)}
 

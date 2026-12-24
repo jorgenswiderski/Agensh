@@ -662,7 +662,8 @@ class DockerHost(Host):
             AGENT_WORKSPACE=workdir,
         )
         mounts = self.bridge_mounts(harness)
-        if environment.get('AGENSH_MODEL_AUTH') == 'subscription':
+        # Codex on a subscription goes through the stack's model proxy, as with a gateway.
+        if environment.get('AGENSH_MODEL_AUTH') == 'subscription' and harness != 'codex':
             mounts.append((self.subscription_token_file(), SUBSCRIPTION_TOKEN, 'ro'))
             proxy = f"http://{(self.config.agent or {}).get('proxy') or MODEL_PROXY}:{SUBSCRIPTION_PORT}"
             environment.update(HTTPS_PROXY=proxy, https_proxy=proxy,

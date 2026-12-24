@@ -343,9 +343,10 @@ def check_model_settings(value: dict) -> None:
         raise ValueError("Claude Code supports low, medium, high, xhigh or max effort")
 
 
-def check_model_auth(value: dict) -> str:
-    """The run's `model_auth`, and the key of the credential file it needs. A setting that only the other one
-    reads is refused: a run that names both does not say who pays."""
+def check_model_auth(value: dict) -> str | None:
+    """The run's `model_auth`, and the key of the credential file it needs: none on a ChatGPT plan, whose sign-in has
+    a place of its own (core/scripts/chatgpt_sign_in.py). A setting that only the other one reads is refused: a run
+    that names both does not say who pays."""
     auth = value.setdefault("model_auth", "gateway")
     if auth not in CREDENTIAL_FILES:
         raise ValueError("model_auth must be " + " or ".join(CREDENTIAL_FILES))
@@ -354,6 +355,11 @@ def check_model_auth(value: dict) -> str:
             if value.get(key):
                 raise ValueError(f"{key} is an API gateway's setting; leave it out with model_auth subscription")
         value["model_env_file"] = None
+        if value.get("harness") == "codex":
+            if value.setdefault("subscription_token_file", None):
+                raise ValueError("subscription_token_file is for Claude Code; Codex uses the sign-in of "
+                                 "core/scripts/subscription.py login codex")
+            return None
         value.setdefault("subscription_token_file", _harness_config().SUBSCRIPTION_TOKEN_FILE)
     elif value.setdefault("subscription_token_file", None):
         raise ValueError('subscription_token_file needs "model_auth": "subscription"')
@@ -376,7 +382,7 @@ def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_
         raise ValueError("Put model credentials in model_env_file, not in run configuration")
     value = dict(value)
     credential = check_model_auth(value)
-    for key in ("tasks_dir", "run_dir", credential):
+    for key in filter(None, ("tasks_dir", "run_dir", credential)):
         if not value.get(key):
             raise ValueError(f"Configuration requires {key}")
         value[key] = str((path.parent / Path(value[key]).expanduser()).resolve())
@@ -393,7 +399,7 @@ def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_
         value["skill_config"] = skill_config_path(value["skill_config"], path.parent)
     if not isinstance(value.get("skill_params") or {}, dict):
         raise ValueError("skill_params must be an object")
-    for key in ("model", "wire_model", "tasks_dir", "run_dir", credential):
+    for key in filter(None, ("model", "wire_model", "tasks_dir", "run_dir", credential)):
         if not isinstance(value[key], str) or "\n" in value[key] or "\r" in value[key]:
             raise ValueError(f"{key} must be a single-line string")
     workers = value["workers"]
@@ -446,7 +452,7 @@ def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_
     if "deadline_seconds" in value and (type(value["deadline_seconds"]) is not int
                                         or value["deadline_seconds"] <= minimum_deadline):
         raise ValueError(f"deadline_seconds must exceed {minimum_deadline}")
-    for path_key in ("run_dir", credential):
+    for path_key in filter(None, ("run_dir", credential)):
         if Path(value[path_key]).is_relative_to(Path(value["tasks_dir"])):
             raise ValueError(f"{path_key} must be outside the benchmark task directory")
     return value

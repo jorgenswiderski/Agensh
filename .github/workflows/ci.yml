@@ -24,8 +24,8 @@ jobs:
           python -m skills check --skill-config tasks/programbench/skill_pack.py
           python -m skills check --skill-config tasks/deepswe/skill_pack.py
           python -m skills check --skill-config tasks/software_project_example/skill_pack.py
-      # Under a second: who gets the owner's sign-in, and where the workers can go with it. No other check
-      # starts a harness or renders a stack that way.
+      # About 5 seconds, most of it waiting for a limit to end: who gets the owner's sign-in, where the
+      # workers can go with it, and the proxy on a plan. No other check runs or renders any of that.
       - name: Subscription sign-in
         run: python -m unittest discover -s core/tests
 

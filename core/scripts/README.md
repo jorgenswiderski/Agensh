@@ -7,7 +7,8 @@ the model proxy and egress filter in [`core/proxy/`](../proxy/README.md).
 | File | Responsibility |
 |---|---|
 | `compose.py` | Runs a Compose command with a minimal environment, so that only the profile (`--env-file`) decides what a stack is: Compose prefers the caller's environment to its env file, and a variable left over in a shell would silently replace the profile's value. The run's own variables (`AGENSH_RUN_START_MS`, and each `--forward NAME`) are passed on, through `sudo` when `--sudo` names one; no credential is put on a command line |
-| `subscription.py` | Signs a run's workers in with your own Claude subscription: `login` runs `claude setup-token` and keeps the token in a file only you can read, `check` makes one small request with it ([how it is used](../agent/README.md#your-own-subscription-instead-of-a-gateway)) |
+| `subscription.py` | Signs a run's workers in with your own plan: `login` runs `claude setup-token` and keeps the token in a file only you can read, `login codex` signs in with ChatGPT, `check` makes one small request on the plan, `logout codex` ends the ChatGPT sign-in ([how they are used](../agent/README.md#your-own-subscription-instead-of-a-gateway)) |
+| `chatgpt_sign_in.py` | The ChatGPT sign-in behind `subscription.py` and the runners: registration, tokens and their renewal |
 | `render_check.sh` | Compares rendered prompts, profiles, and Compose files against a base Git ref via [`core/tools/render_snapshot.py`](../tools/render_snapshot.py); exit status 3 means the rendered outputs differ |
 
 What the harness does during a run beyond the worker loop (deadline reminders,

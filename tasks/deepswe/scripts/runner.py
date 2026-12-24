@@ -11,7 +11,7 @@ import threading
 
 from .attempt import StartGroup, TeamAttempt, egress_network, host_lock, stop_on_signals
 from .networks import allocate_subnets, occupied_subnets
-from .util import check_credentials, git_environment, now, sha256, write_json
+from .util import check_credentials, git_environment, model_access, now, sha256, write_json
 
 from .prepare import Commands, load_prepared
 from .settings import check_skill_environment
@@ -251,7 +251,7 @@ def run_all(run_dir: Path, workers: list[int] | None = None, paired: bool = Fals
     commands = Commands(plan["config"]["docker"])
     # One new Agensh job at a time; per-condition concurrency counts workers, not teams.
     with stop_on_signals(stop), host_lock("agensh-deepswe-inference", "Another DeepSWE inference job is running"), \
-            egress_network(commands, run_dir, plan["plan_sha256"]) as network:
+            model_access(plan["config"]), egress_network(commands, run_dir, plan["plan_sha256"]) as network:
         # Every stack has two networks of its own, also a team of one: sixteen of them at a time are more
         # than Docker's own address pools hold, so each attempt gets its subnets here.
         subnets = allocate_subnets([a["directory"] for a in attempts], occupied_subnets(commands),

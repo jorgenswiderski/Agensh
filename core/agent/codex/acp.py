@@ -12,7 +12,7 @@ import threading
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import acp_adapter
 from acp_adapter import close_process
-from harness_config import load_config
+from harness_config import APP_NAME, load_config, model_auth
 
 class CodexProcess:
     def __init__(self, on_event, on_exit):
@@ -149,7 +149,9 @@ class Adapter(acp_adapter.Adapter):
         if self.codex is not None:
             self.codex.close()
         self.codex = CodexProcess(self.on_event, self.on_exit)
-        self.codex.request('initialize', {'clientInfo': {'name': 'agensh', 'title': 'Agensh', 'version': '1.0'}})
+        # On a ChatGPT plan the name is the one its owner allowed (core/scripts/chatgpt_sign_in.py).
+        name = APP_NAME if model_auth() == 'subscription' else 'agensh'
+        self.codex.request('initialize', {'clientInfo': {'name': name, 'title': 'Agensh', 'version': '1.0'}})
         self.codex.send({'method': 'initialized', 'params': {}})
         options = {'cwd': cwd, 'model': load_config().model, 'modelProvider': 'agensh',
                    'approvalPolicy': 'never', 'sandbox': 'danger-full-access'}

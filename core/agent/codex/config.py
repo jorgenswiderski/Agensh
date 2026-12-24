@@ -9,7 +9,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harness_config import INFERENCE_MAX_RETRIES, REQUEST_TIMEOUT_MS, load_config, write_private
+from harness_config import INFERENCE_MAX_RETRIES, REQUEST_TIMEOUT_MS, load_config, model_auth, write_private
 
 
 # The bridge's per-generation variables that the board server reads (core/agent/mcp/board.cjs).
@@ -62,6 +62,11 @@ def configure(mcp_config=None, deny_tools=None):
             'stream_idle_timeout_ms': REQUEST_TIMEOUT_MS,
         }},
     }
+    if model_auth() == 'subscription':
+        # What a ChatGPT plan does not take: Codex's own sub-agents, whose messages it refuses for good once they
+        # are in a thread, and compaction at an endpoint of its own.
+        config['features']['multi_agent_v2'] = False
+        config['model_providers']['agensh']['capabilities'] = {'remote_compaction': 'unsupported'}
     verbosity = os.environ.get('CODEX_MODEL_VERBOSITY', '').strip()
     if verbosity:
         config['model_verbosity'] = verbosity

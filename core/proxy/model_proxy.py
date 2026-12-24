@@ -17,13 +17,17 @@
 # - Delivery. Event-stream responses are streamed as they arrive, merging and pacing bursts
 #   so Copilot's event stream does not overflow; other responses are buffered. Selected
 #   transient failures are retried, only before anything is forwarded.
+# - ChatGPT plan. With UPSTREAM_PLAN_TOKEN_FILE the credential is its owner's plan instead of a
+#   gateway's: read for each request, for Codex's own requests only. They are fitted to what the
+#   plan takes, and wait together at its usage limit or for a new sign-in (chatgpt_plan.py).
 # The usage the gateway reports for each call, including failed ones, is logged in whole,
 # time-stamped lines with each stream's timing, so stalls can be timed: Messages calls as
 # "usage", Responses calls as "usage-responses" (their input count includes cached tokens).
 
-import datetime, gzip, http.client, http.server, json, os, re, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
+import datetime, gzip, http.client, http.server, json, os, re, select, socket, sys, threading, time, urllib.error, urllib.parse, urllib.request, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import chatgpt_plan
 from code_mode_limits import (
     CodeModeSSETransformer,
     advertise_defaults,
@@ -47,6 +51,9 @@ LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "4180"))
 LISTEN_HOST = os.environ.get("LISTEN_HOST", "127.0.0.1")
 UPSTREAM_AUTH_TOKEN = os.environ.get("UPSTREAM_AUTH_TOKEN", "").strip()
 UPSTREAM_AUTH_STYLE = os.environ.get("UPSTREAM_AUTH_STYLE", "bearer").strip().lower()
+PLAN = chatgpt_plan.from_environment(lambda text: log(text))
+if PLAN is not None and (UPSTREAM.rstrip("/") != chatgpt_plan.UPSTREAM or UPSTREAM_AUTH_TOKEN):
+    sys.exit(f"FATAL: a ChatGPT plan's token goes to {chatgpt_plan.UPSTREAM} only, and takes the place of a gateway's")
 UPSTREAM_DISABLED_TOOLS = frozenset(name.strip() for name in os.environ.get("UPSTREAM_DISABLED_TOOLS", "").split(",") if name.strip())
 MAX_OUTPUT_TOKENS = int(os.environ.get('UPSTREAM_MAX_OUTPUT_TOKENS', '0') or '0')
 ANTHROPIC_MODEL = os.environ.get('UPSTREAM_ANTHROPIC_MODEL', '')
@@ -667,8 +674,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if key.lower() not in skip:
                 self.send_header(key, value)
 
+    def _client_connected(self):
+        try:
+            return not select.select([self.connection], [], [], 0)[0] or bool(self.connection.recv(1, socket.MSG_PEEK))
+        except OSError:
+            return False
+
     def _stream_response(self, response, rid, sent, headers_at, code_mode_tokens=0,
-                         metered=False, agent='unlabelled', request_model=None, raw=False):
+                         metered=False, agent='unlabelled', request_model=None, raw=False, opening=b''):
         self.close_connection = True
         written = events = received = 0
         recorded_in_try = False
@@ -695,6 +708,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         try:
             self._send_head(response.status, upstream_headers, skip_headers)
+            if response.headers.get('Content-Type') is None:
+                self.send_header('Content-Type', 'text/event-stream')
             # HTTP/1.1 chunked encoding lets clients distinguish clean EOF (0\r\n\r\n)
             # from a premature upstream disconnect, while Connection: close keeps
             # socket lifecycle simple.
@@ -712,6 +727,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 whole = []
                 for raw in batch:
                     account(call, raw)
+                    if PLAN is not None and chatgpt_plan.reached_limit(raw):
+                        PLAN.limited()
                     whole.append(split is None and not oversized)
                     if whole[-1]:
                         continue
@@ -748,7 +765,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
             while True:
                 waiting = time.monotonic()
-                chunk = read_with_timeout(response, REQUEST_TIMEOUT_SECONDS)
+                chunk, opening = opening or read_with_timeout(response, REQUEST_TIMEOUT_SECONDS), b''
                 arrived = time.monotonic()
                 max_gap = max(max_gap, arrived - waiting)
                 waiting = None
@@ -884,6 +901,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not self.path.startswith('/'):
                 self.path = '/' + self.path
         endpoint = forwarded_endpoint(self.command, self.path, raw)
+        if PLAN is not None and not chatgpt_plan.allowed(self.command, self.path):
+            endpoint = None
         if endpoint is None:
             log(f"[proxy {rid}] {self.command} {self.path.split('?', 1)[0][:200]!r} refused: not an endpoint this proxy forwards")
             self._refuse(404, 'not_found', 'this proxy forwards model requests only')
@@ -1025,6 +1044,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     fallback = json.dumps(d).encode()
                     d["max_tokens"] = raised_limit()
                     mutated = True
+                if PLAN is not None:
+                    mutated = chatgpt_plan.fit_request(d) or mutated
                 if mutated:
                     body = json.dumps(d).encode()
                 if isinstance(d, dict) and ('/responses' in self.path or self.path.split('?', 1)[0].rstrip('/').endswith('/messages')):
@@ -1041,7 +1062,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         out_headers["Content-Length"] = str(len(body))
         # An answer the proxy can read: it meters, limits and rewrites only what it can decode.
         out_headers["Accept-Encoding"] = "identity"
-        if UPSTREAM_AUTH_TOKEN:
+        if PLAN is not None:
+            out_headers = {k: v for k, v in out_headers.items()
+                           if k.lower() not in ("authorization", "x-api-key", "api-key")}
+        elif UPSTREAM_AUTH_TOKEN:
             # Replace the worker's local credential only when injection is configured.
             out_headers = {k: v for k, v in out_headers.items()
                            if k.lower() not in ("authorization", "x-api-key", "api-key")}
@@ -1060,6 +1084,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         err = None
         _try = 0
         while True:
+            if PLAN is not None:
+                held = time.monotonic()
+                token = PLAN.ready(self._client_connected)
+                deadline += time.monotonic() - held  # waiting for the plan is no part of the request's own time
+                if token is None:
+                    log(f"[proxy {rid}] CLIENT GONE while its request waited for the plan")
+                    self.close_connection = True
+                    return
+                req.add_header("Authorization", f"Bearer {token}")
             sent = time.monotonic()
             try:
                 remaining = deadline - time.monotonic()
@@ -1071,6 +1104,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 try:
                     resp_body = read_upstream_response(e, deadline)
                     resp_headers = e.headers.items()
+                    e.close()
                 except Exception as read_err:
                     try:
                         e.close()
@@ -1084,6 +1118,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                           f"resending with the client's {raised_from}")
                     body, fallback = fallback, None
                     out_headers["Content-Length"] = str(len(body))
+                    req = urllib.request.Request(url, data=body, headers=out_headers, method=self.command)
+                    continue
+                if PLAN is not None and chatgpt_plan.reached_limit(resp_body):
+                    # Not a passing failure, so it uses none of the retries: the request waits with the team's others.
+                    PLAN.limited()
                     req = urllib.request.Request(url, data=body, headers=out_headers, method=self.command)
                     continue
                 if status in (429, 500, 502, 503, 504) and _try < _attempts - 1:
@@ -1111,6 +1150,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 status = resp.status
                 content_type = resp.headers.get('Content-Type', '').lower()
+                opening = b''
+                if PLAN is not None and self.command == 'POST':
+                    content_type = content_type or 'text/event-stream'  # the plan's streams may come without one
+                    # The limit may also be reported in a stream that began well: nothing of it is passed on then.
+                    opening, limited = chatgpt_plan.opening(lambda: read_with_timeout(resp, REQUEST_TIMEOUT_SECONDS))
+                    if limited:
+                        resp.close()
+                        PLAN.limited()
+                        req = urllib.request.Request(url, data=body, headers=out_headers, method=self.command)
+                        continue
+                    PLAN.answered()
                 if 200 <= status < 300 and 'text/event-stream' in content_type:
                     self._stream_response(
                         resp,
@@ -1122,9 +1172,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         agent=agent,
                         request_model=request_model,
                         raw=raw,
+                        opening=opening,
                     )
                     return
-                resp_body = read_upstream_response(resp, deadline)
+                resp_body = opening + read_upstream_response(resp, deadline)
                 resp_headers = resp.getheaders()
                 resp.close()
             except Exception as e:
@@ -1208,6 +1259,7 @@ class ProxyServer(http.server.ThreadingHTTPServer):
 
 if __name__ == "__main__":
     addr = (LISTEN_HOST, LISTEN_PORT)
-    auth_note = f" +auth-inject({UPSTREAM_AUTH_STYLE})" if UPSTREAM_AUTH_TOKEN else ""
+    auth_note = (" +chatgpt-plan" if PLAN is not None
+                 else f" +auth-inject({UPSTREAM_AUTH_STYLE})" if UPSTREAM_AUTH_TOKEN else "")
     log(f"model proxy: listening on http://{addr[0]}:{addr[1]} -> {UPSTREAM}{auth_note}")
     ProxyServer(addr, Handler).serve_forever()

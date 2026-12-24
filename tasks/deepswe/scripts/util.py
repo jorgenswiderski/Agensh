@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import datetime
 import hashlib
 import importlib.util
@@ -98,8 +99,33 @@ def git_environment() -> dict:
                       GIT_CONFIG_KEY_1="core.attributesFile", GIT_CONFIG_VALUE_1=os.devnull)
 
 
+def chatgpt_plan(config: dict):
+    """The ChatGPT sign-in's module (core/scripts/chatgpt_sign_in.py) when the run uses that plan, else None."""
+    if config.get("model_auth", "gateway") != "subscription" or config["harness"] != "codex":
+        return None
+    return load_module("agensh_chatgpt_sign_in", ROOT / "core/scripts/chatgpt_sign_in.py")
+
+
+@contextmanager
+def model_access(config: dict):
+    """What the run's model access needs for as long as its stacks run: a ChatGPT plan's access token lasts an hour,
+    and is renewed here on time."""
+    plan = chatgpt_plan(config)
+    if plan is None:
+        yield
+        return
+    with plan.keep_fresh(plan.Session(), log=lambda text: print(text, flush=True)):
+        yield
+
+
 def check_credentials(config: dict) -> None:
-    """The credential file of the run's `model_auth` (settings.py's CREDENTIAL_FILES), before anything starts."""
+    """The credential of the run's `model_auth` (settings.py's CREDENTIAL_FILES), before anything starts."""
+    plan = chatgpt_plan(config)
+    if plan is not None:
+        available = plan.models(plan.Session().refresh())
+        if config["model"] not in available:
+            raise ValueError(f"the ChatGPT plan has no model {config['model']}; it has " + ", ".join(available))
+        return
     if config.get("model_auth", "gateway") == "subscription":
         harness_config = load_module("agensh_harness_config", ROOT / "core/agent/harness_config.py")
         harness_config.subscription_token(config["subscription_token_file"])

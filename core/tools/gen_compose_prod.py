@@ -150,7 +150,8 @@ def mapping(values, indent):
 
 
 # How the workers reach the model (harness_config.py's MODEL_AUTHS): through the model proxy, each with a
-# placeholder key that names it, or signed in with their owner's plan, for which each has the token's file.
+# placeholder key that names it, or, with Claude Code, signed in with their owner's plan, for which each has the
+# token's file. Codex on its owner's plan goes through the model proxy too, which then signs with the plan's token.
 MODEL_ACCESS = dict(gateway='''  ANTHROPIC_BASE_URL: "${ANTHROPIC_BASE_URL:?ANTHROPIC_BASE_URL required}"
   ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:?ANTHROPIC_API_KEY required}"
 ''', subscription='''  AGENSH_MODEL_AUTH: "subscription"
@@ -159,6 +160,10 @@ MODEL_KEY = dict(gateway='''      ANTHROPIC_API_KEY: "local-proxy-${ORG_NAME}-__
 ''', subscription='')
 TOKEN_MOUNT = ('${AGENSH_SUBSCRIPTION_TOKEN_FILE:?AGENSH_SUBSCRIPTION_TOKEN_FILE required (core/scripts/subscription.py)}'
                f':{SUBSCRIPTION_TOKEN}:ro')
+# The directory with the ChatGPT plan's current access token alone, which its owner's side replaces every hour.
+PLAN_DIRECTORY = '/run/agensh/plan'
+PLAN_MOUNT = ('${AGENSH_PLAN_TOKEN_DIR:?AGENSH_PLAN_TOKEN_DIR required (core/scripts/chatgpt_sign_in.py)}'
+              f':{PLAN_DIRECTORY}:ro')
 
 # Shared anchors keep model settings, limits and board access identical across workers.
 HEADER = '''
@@ -712,9 +717,10 @@ def networks(profile, mode, runner=False):
     return '\n'.join(lines) + '\n'
 
 
-def proxy_service(profile, slice_name, raw_routes=False, vendor=None):
-    """The model proxy; with the model route (AGENSH_MODEL_ROUTE) it also has the /raw routes. On a subscription,
-    the way out to the `vendor`'s host in its place, which gets nothing of the gateway's."""
+def proxy_service(profile, slice_name, raw_routes=False, vendor=None, plan=False):
+    """The model proxy; with the model route (AGENSH_MODEL_ROUTE) it also has the /raw routes. On a ChatGPT `plan`
+    it is given the plan's access token and nothing of a gateway's. On a Claude subscription, the way out to the
+    `vendor`'s host in its place."""
     proxy = profile['proxy']
     options = ''
     if proxy['restart']:
@@ -726,7 +732,7 @@ def proxy_service(profile, slice_name, raw_routes=False, vendor=None):
                             .replace('__PROXY_OPTIONS__', options)
                             .replace('__VENDOR_HOST__', vendor)
                             .replace('__SLICE__', slice_name))
-    if proxy['env_file']:
+    if proxy['env_file'] and not plan:
         options += f'    env_file: ["{proxy["env_file"]}"]\n'
     environment = dict(proxy['environment'])
     if raw_routes:
@@ -735,17 +741,25 @@ def proxy_service(profile, slice_name, raw_routes=False, vendor=None):
     if proxy['usage_log']:
         environment.setdefault('UPSTREAM_USAGE_LOG', '/data/usage/usage.jsonl')
         volumes = '      - ${DATA_ROOT:-../../.claude-team-data}/${PROFILE}/usage:/data/usage\n'
-    return (PROXY.replace('__PROXY_IMAGE__', proxy['image'])
-                 .replace('__PROXY_OPTIONS__', options)
-                 .replace('__DISABLED_TOOLS__', DISABLED_TOOLS)
-                 .replace('__PROXY_ENV__', mapping(environment, 6))
-                 .replace('__PROXY_VOLUMES__', volumes)
-                 .replace('__SLICE__', slice_name))
+    text = PROXY
+    if plan:
+        for name in ('UPSTREAM_AUTH_TOKEN', 'UPSTREAM_AUTH_STYLE'):
+            environment.pop(name, None)
+        environment |= dict(UPSTREAM='https://api.openai.com', UPSTREAM_PLAN_TOKEN_FILE=f'{PLAN_DIRECTORY}/token')
+        volumes += f'      - {PLAN_MOUNT}\n'
+        text = text.replace('__CI_NETWORK__', '')  # the plan is for the team's workers, not for CI jobs
+    return (text.replace('__PROXY_IMAGE__', proxy['image'])
+                .replace('__PROXY_OPTIONS__', options)
+                .replace('__DISABLED_TOOLS__', DISABLED_TOOLS)
+                .replace('__PROXY_ENV__', mapping(environment, 6))
+                .replace('__PROXY_VOLUMES__', volumes)
+                .replace('__SLICE__', slice_name))
 
 
 def subscription_vendor(benchmark, profile, harness, environ):
-    """The model vendor's host when the stack runs on its owner's subscription, else None. What only the model
-    proxy can do, which such a stack does not have, is refused rather than ignored."""
+    """The host the workers' own CLIs reach when they run on their owner's subscription, else None: with a gateway,
+    and with Codex, whose requests go through the model proxy either way. What a stack on a subscription does not
+    have is refused rather than ignored."""
     if model_auth(environ) == 'gateway':
         return None
     if not profile['subscription']:
@@ -755,6 +769,8 @@ def subscription_vendor(benchmark, profile, harness, environ):
     if flag(environ, 'AGENSH_MODEL_ROUTE'):
         raise ValueError("a subscription is for the workers' own CLIs: the project's model calls "
                          '(AGENSH_MODEL_ROUTE, the skill config\'s model_route) need AGENSH_MODEL_AUTH=gateway')
+    if harness not in SUBSCRIPTION_HOSTS:
+        return None
     if (environ.get('AGENSH_MAX_MODEL_TOKENS') or '0').strip() != '0':
         raise ValueError('a token budget (AGENSH_MAX_MODEL_TOKENS) is kept by the model proxy, which a stack on a '
                          "subscription does not have: leave it at 0 and let the plan's own limits hold")
@@ -780,6 +796,7 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
         raise ValueError('AGENT_HARNESS must be ' + ', '.join(HARNESSES))
     workers_var = profile['workers_variable']
     vendor = subscription_vendor(benchmark, profile, harness, environ)
+    plan = model_auth(environ) == 'subscription' and not vendor
     count = workers if workers is not None else int(environ.get(workers_var) or 0)
     if count < 1:
         raise ValueError(f'At least one worker is required (--workers or {workers_var})')
@@ -806,6 +823,8 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
             harness_env += f'\n  {name}: "${{{name}:-}}"'
 
     agent_env = dict(profile['agent_environment'])
+    if plan:
+        agent_env['AGENSH_MODEL_AUTH'] = 'subscription'
     if flag(environ, 'AGENSH_MODEL_ROUTE'):
         agent_env['AGENSH_MODEL_BASE'] = MODEL_ROUTE
     # The way out of the workers' internal network: the allowlist filter, or on a subscription the vendor's host
@@ -890,7 +909,7 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
                   .replace('__SECRET_SERVICE_ENV__', mapping(profile['secret_service_environment'], 6))
                   .replace('__ACTIONS_ENABLED__', 'true' if runner else 'false')
                   .replace('__SLICE__', slice_name))
-    services = infra + proxy_service(profile, slice_name, flag(environ, 'AGENSH_MODEL_ROUTE'), vendor)
+    services = infra + proxy_service(profile, slice_name, flag(environ, 'AGENSH_MODEL_ROUTE'), vendor, plan)
     if mode == 'allowlist':
         services += (EGRESS_FILTER.replace('__VENDOR_HOST__', f',{vendor}' if vendor else '')
                                   .replace('__SLICE__', slice_name))

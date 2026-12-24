@@ -85,9 +85,20 @@ Copilot selector syntax is translated for Pi and Codex.
 
 ## Your own subscription instead of a gateway
 
-`AGENSH_MODEL_AUTH=subscription` signs the workers in with your own Claude plan (Pro, Max, Team or
-Enterprise); the default, `gateway`, is the model proxy with an API gateway's credential. So far only
-Claude Code can run this way, and only DeepSWE's runner supports it: other stacks refuse the setting.
+`AGENSH_MODEL_AUTH=subscription` runs the workers on your own plan: Claude Code on your Claude plan
+(Pro, Max, Team or Enterprise), Codex on your ChatGPT plan. The default, `gateway`, is the model proxy
+with an API gateway's credential. Pi and Copilot need a gateway, and so far only DeepSWE's runner
+supports a plan: other stacks refuse the setting.
+
+The two vendors allow this in different ways, so the two work differently. What they share:
+
+- **It is for your own runs.** For a service, other people's work or a large benchmark, use a gateway.
+- **Every worker draws on the one plan**, so N workers use it about N times as fast. At its usage limit
+  they wait for it to end, and the run's clock goes on.
+- **There is no route for the project's own model calls** (`AGENSH_MODEL_ROUTE`): a stack that asks for
+  it is refused.
+
+### Claude Code on your Claude plan
 
 - **What runs.** Each worker runs the unmodified Claude Code release it always runs, signed in with
   the token that `claude setup-token` made for you, and talks to `api.anthropic.com` itself, over TLS
@@ -105,19 +116,38 @@ Claude Code can run this way, and only DeepSWE's runner supports it: other stack
   starts, and with the default `offline` network the only host outside the stack a worker can reach
   is `api.anthropic.com`. `allowlist` adds the package registries and `open` the whole internet:
   use those only with work you would trust with your sign-in.
-- **Limits.** Every worker draws on the one plan, so N workers use it about N times as fast. At its
-  usage limit a worker waits for the reset (`CLAUDE_CODE_RETRY_WATCHDOG`), its log says so
-  (`[claude-acp] plan usage limit`), and the run's clock goes on. There is no token budget
-  (`AGENSH_MAX_MODEL_TOKENS`) and no route for the project's own model calls (`AGENSH_MODEL_ROUTE`):
-  both are the model proxy's, and a stack that asks for them is refused.
-- **Whose plan.** Yours, for your own runs. Anthropic's
+- **Limits.** Claude Code itself waits at the plan's limit (`CLAUDE_CODE_RETRY_WATCHDOG`), and the
+  worker's log says so (`[claude-acp] plan usage limit`). There is no token budget
+  (`AGENSH_MAX_MODEL_TOKENS`): it is the model proxy's, and a stack that asks for one is refused.
+- **The terms.** Anthropic's
   [page on this](https://code.claude.com/docs/en/legal-and-compliance) (read on 2026-12-24) says its rules
   do not "prevent an end user from signing in to the unmodified Claude Code binary with their own Claude
   subscription", that developers may not "route requests through Free, Pro, Max, or Ultra plan
   credentials on behalf of their users" or "collect, store, or intermediate Claude.ai credentials or
   session tokens", and that plan limits "assume ordinary, individual usage". This mode is built to fit
   those sentences, but that is this fork's reading: the page does not mention teams of agents, and
-  Anthropic has not reviewed it. For a service, other people's work or a large benchmark, use a gateway.
+  Anthropic has not reviewed it.
+
+### Codex on your ChatGPT plan
+
+- **What runs.** OpenAI lets an open-source app on your own machine
+  [use your ChatGPT plan](https://developers.openai.com/siwc/token-sharing-open-source/sign-in.md)
+  after you sign in to it. [`core/scripts/subscription.py`](../scripts/subscription.py) `login codex` is
+  that sign-in, under the name `agensh-jorgenswiderski` (`APP_NAME` in `harness_config.py`). The workers'
+  requests go through the stack's model proxy, as with a gateway, and it adds the plan's access token.
+- **Where the tokens go.** Into `~/.config/agensh/chatgpt`, which only you can read. The refresh token
+  stays there. The stack's model proxy mounts one file with the access token, which lasts an hour; the
+  runner renews it while the stacks run. Workers, skill agents and their images get none of it.
+- **What the proxy lets through.** Requests of this stack to `/v1/responses` and `/v1/models` at
+  `api.openai.com`, without the fields a plan refuses. Codex's own sub-agents and remote compaction are
+  off, because a plan does not take their requests.
+- **Limits.** At the plan's limit the proxy holds the whole team's requests, and one of them tries again
+  every 5 minutes. If the sign-in ends during a run, the team waits for a new `login codex`. Both are in
+  the proxy's log (`[chatgpt-plan]`). If you have allowed apps to use ChatGPT credits, use beyond the
+  plan's limit can cost money: see your [usage settings](https://chatgpt.com/settings/usage).
+- **The terms.** OpenAI's rules are for an app that uses its own user's plan on that user's machine. That
+  a local proxy may serve that user's own team of workers is this fork's reading; OpenAI has not
+  reviewed it.
 
 ## Settings
 
