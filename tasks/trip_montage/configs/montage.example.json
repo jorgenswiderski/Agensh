@@ -1,0 +1,14 @@
+{
+  "model_auth": "subscription",
+  "title": "Ten days in Japan",
+  "about": "Who went, and anything the pictures cannot tell.",
+  "tasks_dir": "~/Videos/my-trip/media",
+  "index_dir": "~/Videos/my-trip/index",
+  "music_dir": "~/Videos/my-trip/music",
+  "shared_dir": "~/Videos/my-trip/film-1",
+  "run_dir": "../../../.deepswe/runs/montage-1",
+  "workers": [
+    8
+  ],
+  "deadline_seconds": 5400
+}

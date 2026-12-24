@@ -1,0 +1,33 @@
+Make a film of this trip: ${TITLE}.
+
+${ABOUT}
+
+**It is for two audiences.** The travellers show it to their family: "this is what we did on our trip". The family
+weren't there, and should feel as if they had been. Years from now, the travellers put it on together: "remember
+that trip? That was so cool."
+
+**What a great result looks like**
+- People lean in at the first shot, never check the time, and are sorry when it ends. It is as long as it stays
+  that good, and no longer.
+- It has a shape: these places, these people, in this order, building to something. It is not a slideshow.
+- It is about them. Faces, jokes, voices and small odd moments matter as much as mountains, and the real sound
+  of the trip is in it where that is worth hearing.
+- Someone who wasn't there can always tell where they are. On-screen text is in English, and what matters
+  in another language is subtitled.
+- The music is composed for this film, and is good enough that people would ask what it was. It has themes that
+  return and grow with the story, it sounds played and not programmed, and it knows when to be quiet.
+- Picture and music belong together. Cuts, pace, colour, sound and titles look like the work of someone with
+  taste and time: nothing stretched, sideways, jarring, repeated by accident, or there to show off an effect.
+  Text is easy to read from the sofa.
+- It is fit for the whole family. The folder also holds things that aren't the trip, or that nobody would
+  want on the living-room TV: leave them out.
+
+**What to deliver:** `${SHARED}/final/film.mp4`, 1080p H.264 with AAC sound at a normal listening level, ready to
+play on a TV. Put a complete version there early and replace it whenever you have a better one: whatever is
+there at the deadline is what the family sees. That first version is where the work starts, not where it
+ends: the time is there to turn a good film into a great one. Leave the editable project beside it.
+
+How you get there is up to you. Judge the film by watching what you rendered as a viewer would, and be hard to
+please.
+
+Time: ${BUDGET}.

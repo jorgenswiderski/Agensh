@@ -1,0 +1,1 @@
+@all **${MINUTES} minutes left.** Start no render that might not finish and be checked in time. Make sure that `final/film.mp4` is the best complete version, that it plays from start to end with its sound, and that the editable project is beside it. Post what state it is in.

@@ -55,6 +55,8 @@ print(json.dumps(written))
 
 def port_free(port: int) -> bool:
     with socket.socket() as probe:
+        # A connection of an earlier run that is still closing does not hold the port; a listener does.
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind(("127.0.0.1", port))
         except OSError:

@@ -1,0 +1,22 @@
+## The film
+
+${TASK_BRIEF}
+
+## What you have
+
+- The trip's photos and clips, read-only: `${MEDIA}`
+- An index of them: `${INDEX}`. `index.json` lists the JPEG, PNG, MP4 and MOV files by time taken, with place, length, likely copies
+  (or near-identical shots) and what is said in each clip; beside it are photo previews, contact sheets, and frames of every clip. Times of
+  the cameras' own files depend on how each camera's clock was set.
+- Instruments: sampled guitars, piano, drums, world percussion and two full General MIDI sets in
+  `/usr/share/sounds/sf2` and `sf3`, FluidSynth to play them, and Python with mido and SciPy to write, shape and
+  mix. The film's music is yours to compose.
+- `${MUSIC}`, read-only: songs the owner of the film asks for, if there are any.
+- A folder the whole team can write, for renders, previews and large assets: `${SHARED}`
+- FilmCraft (video editor), EffectCraft (motion graphics), SoundCraft (audio) and LightCraft (photos), as
+  `filmcraft-cli`, `effectcraft-cli`, `soundcraft-cli` and `lightcraft-cli`: `help` and `commands` say what each
+  can do, and all work without a window. Also ffmpeg, ImageMagick, exiftool, and Python with NumPy and Pillow.
+- Your eyes: reading an image file shows it to you. You can't play video or hear sound, so look at frames, and
+  measure sound.
+
+These paths are the same on the owner's computer, so a FilmCraft project that uses them opens there as it is.

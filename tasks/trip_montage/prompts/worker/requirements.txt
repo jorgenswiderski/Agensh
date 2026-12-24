@@ -1,0 +1,7 @@
+## Limits
+
+- Nobody is there to ask: decide among yourselves.
+- There is no Internet access.
+- All of you share one desktop computer: ${CORES} cores and about ${FREE_GB} of free memory, of which each of you may use
+  ${MEMORY_GB}. Full-length renders take turns: `flock ${SHARED}/render.lock <command>`.
+- `/app` is your checkout of the team repository, `${GITEA_ORG}/main`. Keep media and renders out of it.

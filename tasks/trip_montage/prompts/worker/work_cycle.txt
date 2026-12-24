@@ -1,0 +1,2 @@
+Work the way a small, excellent film crew would. Say on the board what you are taking on, so that nobody does it
+twice, and share what others need to know. Merge to `main` what is worth keeping.
