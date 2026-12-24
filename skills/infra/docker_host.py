@@ -56,6 +56,10 @@ OUTPUT_HEAD, OUTPUT_TAIL = 20_000, 60_000
 RELAY_SOURCE = Path(relay_module.__file__).read_text(encoding='utf-8')
 BOARD_OPERATOR = 'harness'
 MODEL_PROXY = 'egress-proxy'
+# A stack that runs on its owner's subscription (core/agent/harness_config.py's MODEL_AUTHS): where an agent's
+# container has the token's file, and the port on which the model proxy's service lets its CLI out to the vendor.
+SUBSCRIPTION_TOKEN = '/run/agensh/model/subscription-token'
+SUBSCRIPTION_PORT = 3128
 LABEL = 'agensh.skill.project'
 # The events the host makes of the stack's services, when a hook watches them: each has its feed, read with a
 # cursor. A feed whose cursor was lost is read to its end in at most this many looks (the board's are 200 entries).
@@ -657,8 +661,14 @@ class DockerHost(Host):
             ACP_CHILD_GID=str(AGENT_UID),
             AGENT_WORKSPACE=workdir,
         )
+        mounts = self.bridge_mounts(harness)
+        if environment.get('AGENSH_MODEL_AUTH') == 'subscription':
+            mounts.append((self.subscription_token_file(), SUBSCRIPTION_TOKEN, 'ro'))
+            proxy = f"http://{(self.config.agent or {}).get('proxy') or MODEL_PROXY}:{SUBSCRIPTION_PORT}"
+            environment.update(HTTPS_PROXY=proxy, https_proxy=proxy,
+                               NO_PROXY='localhost,127.0.0.1', no_proxy='localhost,127.0.0.1')
         environment.update(changes.pop('environment', {}))
-        mounts = self.bridge_mounts(harness) + list(changes.pop('mounts', []))
+        mounts += changes.pop('mounts', [])
         entrypoint = changes.pop('entrypoint', ['bash', '-c', STANDALONE.format(uid=AGENT_UID)])
         defaults = dict(
             image=self.image,
@@ -674,6 +684,14 @@ class DockerHost(Host):
         )
         defaults.update(changes)
         return EnvSpec(name=name, **defaults)
+
+    def subscription_token_file(self) -> str:
+        """The host's file with the owner's token, mounted into an agent's container: its value would show in the
+        environment of `docker run`'s command line."""
+        path = (self.config.agent or {}).get('subscription_token_file')
+        if not path:
+            raise SkillError('an agent on a subscription needs agent.subscription_token_file in run.json')
+        return str(path)
 
     # ---- clock & events
     def now(self) -> float:

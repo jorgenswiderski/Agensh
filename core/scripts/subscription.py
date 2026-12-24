@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Sign a run's workers in with your own Claude subscription (AGENSH_MODEL_AUTH=subscription).
+
+    python3 core/scripts/subscription.py login    # `claude setup-token`, then keep the token it prints
+    python3 core/scripts/subscription.py check    # one small request on the plan
+
+`claude setup-token` is Claude Code's own way to sign in where no browser can open, such as a container: it
+prints a token for a year, for this plan's use of Claude Code alone. This keeps it in a file that only you can read
+(~/.config/agensh/claude-oauth-token, or --file); a run mounts the file into its own workers and nothing else. The
+token is never printed, and never put on a command line. It is for your own runs: do not share the file.
+"""
+
+import argparse
+import getpass
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'core/agent'))
+from harness_config import SUBSCRIPTION_TOKEN_FILE, subscription_token  # noqa: E402
+
+# What would sign the CLI in some other way, or send its requests elsewhere, if a shell holds it.
+OTHER_ACCESS = ('ANTHROPIC_', 'CLAUDE_', 'CLAUDECODE')
+CHECK_SECONDS = 180
+
+
+def clean_environment(**extra):
+    return {key: value for key, value in os.environ.items() if not key.startswith(OTHER_ACCESS)} | extra
+
+
+def save(path, token):
+    """Keep the token at `path`, readable by its owner alone from the first byte on; what is not a token of
+    `claude setup-token` is refused and leaves the file that is there as it is."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor, temporary = tempfile.mkstemp(prefix=path.name + '.', dir=path.parent)  # mode 600
+    try:
+        with os.fdopen(descriptor, 'w') as stream:
+            stream.write(token.strip() + '\n')
+        try:
+            subscription_token(temporary)
+        except ValueError:
+            raise ValueError('that is not a token of `claude setup-token` (sk-ant-oat...); nothing was saved') from None
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def login(path, claude, stdin):
+    if stdin:
+        token = sys.stdin.read()
+    else:
+        if subprocess.run([claude, 'setup-token'], env=clean_environment()).returncode:
+            raise ValueError('`claude setup-token` did not finish')
+        token = getpass.getpass('Paste the token it printed, in one line (it is not shown): ')
+    save(path, token)
+    print(f'Saved to {path}')
+
+
+def check(path, claude, model):
+    """Ask the plan for one word, through the user's own CLI with nothing of its usual configuration."""
+    token = subscription_token(path)
+    with tempfile.TemporaryDirectory(prefix='agensh-subscription-') as directory:
+        done = subprocess.run(
+            [claude, '--print', '--model', model, '--output-format', 'json', '--tools', '', '--strict-mcp-config',
+             '--no-session-persistence'],
+            input='Reply with the word ready.', text=True, capture_output=True, timeout=CHECK_SECONDS, cwd=directory,
+            env=clean_environment(CLAUDE_CONFIG_DIR=directory, CLAUDE_CODE_OAUTH_TOKEN=token,
+                                  CLAUDE_CODE_ENTRYPOINT='agensh', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1'))
+    try:
+        answer = json.loads(done.stdout)
+    except ValueError:
+        answer = {}
+    if done.returncode or not isinstance(answer, dict) or answer.get('is_error', True):
+        said = str(isinstance(answer, dict) and answer.get('result') or done.stderr or done.stdout)
+        raise ValueError('the plan did not answer: ' + said.replace(token, '<token>').strip()[-500:])
+    print(f'The subscription answers ({model}).')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest='command', required=True)
+    for name, text in (('login', 'sign in and keep the token'), ('check', 'one small request on the plan')):
+        command = commands.add_parser(name, help=text)
+        command.add_argument('--file', type=Path, default=Path(SUBSCRIPTION_TOKEN_FILE),
+                             help=f'the token file (default: {SUBSCRIPTION_TOKEN_FILE})')
+        command.add_argument('--claude', default='claude', help='the Claude Code to use (default: the one on PATH)')
+        command.add_argument('--model', default='haiku', help='the model the check asks (default: haiku)')
+        if name == 'login':
+            command.add_argument('--stdin', action='store_true',
+                                 help='read a token you already have from standard input instead of signing in')
+    args = parser.parse_args()
+    path = args.file.expanduser().absolute()
+    try:
+        if args.command == 'login':
+            login(path, args.claude, args.stdin)
+        check(path, args.claude, args.model)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        # A timeout names the command, which has no secret on it.
+        sys.exit(f'subscription.py: {error}')
+
+
+if __name__ == '__main__':
+    main()

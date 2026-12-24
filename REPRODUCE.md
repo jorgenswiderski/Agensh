@@ -748,6 +748,31 @@ chmod 600 ~/.deepswe-upstream.env
 - Harbor runs `docker` itself during evaluation, whatever the `docker` setting of the run
   configuration: the user who runs `evaluate` or `campaign` needs Docker access without `sudo`.
 
+#### On your own Claude subscription
+
+Instead of a gateway, the workers can use your own Claude plan. From the repository root, with
+[Claude Code](https://code.claude.com/docs/en/setup) installed:
+
+```bash
+# Opens your browser, saves the token for you alone, and makes one small request with it
+python3 core/scripts/subscription.py login
+
+cd tasks/deepswe
+uv sync --frozen
+cp configs/deepswe-run.subscription.example.json configs/first.local.json
+uv run agensh-deepswe download --config configs/first.local.json
+uv run agensh-deepswe plan --config configs/first.local.json
+uv run agensh-deepswe prepare --run-dir ../../.deepswe/runs/subscription-1   # builds images
+uv run agensh-deepswe run --run-dir ../../.deepswe/runs/subscription-1       # uses your plan
+```
+
+That is two Claude Sonnet workers on one task for 15 minutes, on a host where you can use Docker
+without `sudo` and have about 12 GiB of memory free. To go further, change `model`,
+`reasoning_effort`, `workers` and `deadline_seconds`, and name a new `run_dir` for each run. Every
+worker draws on the same plan, so start small and watch your usage. At the plan's limit the workers
+wait for the reset while the run's clock goes on.
+[What this mode does with your sign-in, and its limits](core/agent/README.md#your-own-subscription-instead-of-a-gateway).
+
 ### 4.2 Quick Smoke Walkthrough (Single-Task or Batch Team Smoke)
 
 This walkthrough reproduces a DeepSWE multi-agent smoke experiment — e.g. the

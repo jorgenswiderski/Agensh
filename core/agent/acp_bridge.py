@@ -81,7 +81,7 @@ if not _child_uid_env or int(_child_uid_env) == 0:
     raise RuntimeError('worker sessions require an unprivileged ACP_CHILD_UID')
 from worker_session import TurnState, own_directory
 from run_control import admitted
-from harness_config import install_instructions
+from harness_config import install_instructions, subscription_environment
 # A standalone worker, such as a harness skill's agent, keeps its native conversation on
 # reconnect. Only team agents have a provisioned identity and participate in session refresh.
 turn_state = None
@@ -428,6 +428,14 @@ def serve_connection(client_sock, peer_id):
     child_path = child_env.pop('ACP_CHILD_PATH', None)
     if child_path:
         child_env['PATH'] = child_path
+    try:
+        # The owner's sign-in goes to the harness alone: not to this process, its Git commands or a file.
+        child_env.update(subscription_environment(child_env))
+    except (OSError, ValueError) as error:
+        sys.stderr.write(f'[acp-bridge] conn {peer_id} has no model access ({error}); closing so the client reconnects\n')
+        sys.stderr.flush()
+        client_sock.close()
+        return
     if turn_state:
         try:
             session = open_session(peer_id)

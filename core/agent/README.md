@@ -83,6 +83,39 @@ The bridge, archives, resource policy and MCP configuration stay shared at the
 agent root. The shared MCP deny list is `config/mcp_deny_tools.json`; its
 Copilot selector syntax is translated for Pi and Codex.
 
+## Your own subscription instead of a gateway
+
+`AGENSH_MODEL_AUTH=subscription` signs the workers in with your own Claude plan (Pro, Max, Team or
+Enterprise); the default, `gateway`, is the model proxy with an API gateway's credential. Only Claude
+Code can run this way so far.
+
+- **What runs.** Each worker runs the unmodified Claude Code release it always runs, signed in with
+  the token that `claude setup-token` made for you, and talks to `api.anthropic.com` itself, over TLS
+  that ends in Anthropic's hands. Agensh does not send, change, read or meter those requests, and has
+  no sign-in of its own. The requests carry the app name `agensh` (`CLAUDE_CODE_ENTRYPOINT`), as those
+  of other apps that run a user's own Claude Code carry theirs.
+- **Where the token goes.** From your file (mode 600;
+  [`core/scripts/subscription.py`](../scripts/subscription.py) writes it) into each worker as a
+  read-only mount at `/run/agensh/model/subscription-token`, which the worker's user cannot read. The
+  root bridge gives it to Claude Code and the adapter that starts it, and to no other process. It is not in the image, the Compose file, a
+  command line, `settings.json`, or the archives of HOME and the workspace.
+- **What still can reach it.** Claude Code runs as the worker's user, so a worker's shell could read
+  the token from that process's environment in `/proc`. Claude Code keeps it out of the commands it
+  starts, and with the default `offline` network the only host outside the stack a worker can reach
+  is `api.anthropic.com`. `allowlist` adds the package registries and `open` the whole internet:
+  use those only with work you would trust with your sign-in.
+- **Limits.** Every worker draws on the one plan, so N workers use it about N times as fast. At its
+  usage limit a worker waits for the reset (`CLAUDE_CODE_RETRY_WATCHDOG`), its log says so
+  (`[claude-acp] plan usage limit`), and the run's clock goes on. There is no token budget
+  (`AGENSH_MAX_MODEL_TOKENS`) and no route for the project's own model calls (`AGENSH_MODEL_ROUTE`):
+  both are the model proxy's, and a stack that asks for them is refused.
+- **Whose plan.** Yours, for your own runs. Anthropic's
+  [terms for Claude Code](https://code.claude.com/docs/en/legal-and-compliance) let you sign in to it
+  with your subscription, expect ordinary individual use, and do not let anyone run other people's
+  work on it. For a service, or a large benchmark, use an API gateway.
+
+## Settings
+
 Shared defaults follow the Copilot experiment: a 272,000-token prompt budget,
 80% compaction and a 1 MiB text-output budget. Copilot, Pi and Codex use a 95%
 effective boundary (258,400 tokens at the default prompt budget) and the

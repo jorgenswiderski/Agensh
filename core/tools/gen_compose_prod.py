@@ -19,7 +19,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'core/agent'))
-from harness_config import load_config, mcp_tool_prefix  # noqa: E402
+from harness_config import (SUBSCRIPTION_HOSTS, SUBSCRIPTION_PROXY, SUBSCRIPTION_TOKEN, load_config,  # noqa: E402
+                            mcp_tool_prefix, model_auth, require_subscription_harness)
 
 HARNESSES = ('pi', 'copilot', 'codex', 'claude')
 ALLOWLIST_PROXY = 'http://egress-filter:3128'
@@ -147,6 +148,17 @@ def mapping(values, indent):
     return ''.join(f'{pad}{key}: "{value}"\n' for key, value in values.items())
 
 
+# How the workers reach the model (harness_config.py's MODEL_AUTHS): through the model proxy, each with a
+# placeholder key that names it, or signed in with their owner's plan, for which each has the token's file.
+MODEL_ACCESS = dict(gateway='''  ANTHROPIC_BASE_URL: "${ANTHROPIC_BASE_URL:?ANTHROPIC_BASE_URL required}"
+  ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:?ANTHROPIC_API_KEY required}"
+''', subscription='''  AGENSH_MODEL_AUTH: "subscription"
+''')
+MODEL_KEY = dict(gateway='''      ANTHROPIC_API_KEY: "local-proxy-${ORG_NAME}-__SHORT__"
+''', subscription='')
+TOKEN_MOUNT = ('${AGENSH_SUBSCRIPTION_TOKEN_FILE:?AGENSH_SUBSCRIPTION_TOKEN_FILE required (core/scripts/subscription.py)}'
+               f':{SUBSCRIPTION_TOKEN}:ro')
+
 # Shared anchors keep model settings, limits and board access identical across workers.
 HEADER = '''
 name: agensh
@@ -162,9 +174,7 @@ __WORKER_RESOURCES__
 __HOST_GATEWAY__
 x-agent-env: &agent-env-base
   GITEA_HOST: "http://gitea:3000"
-  ANTHROPIC_BASE_URL: "${ANTHROPIC_BASE_URL:?ANTHROPIC_BASE_URL required}"
-  ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:?ANTHROPIC_API_KEY required}"
-  JOBS: "${JOBS:-8}"
+__MODEL_ACCESS__  JOBS: "${JOBS:-8}"
   AGENT_HARNESS: "${AGENT_HARNESS:-__HARNESS__}"
   ACP_TRAJECTORY_DIR: "/opt/trajectories"
   AGENSH_RUN_CONTROL_FILE: "/run/agensh/control/run.json"
@@ -492,6 +502,32 @@ __PROXY_VOLUMES__    command: ["python3", "/opt/proxy/model_proxy.py"]
       retries: 60
 '''
 
+# On a subscription the same service only lets the workers' CLIs out to the model vendor's host, over TLS from the
+# CLI to the vendor: it holds no credential and sees no request. It keeps the model proxy's name, by which the
+# skills' agents and the runners find it. No CI job joins it.
+VENDOR_PROXY = '''
+  egress-proxy:
+    image: "__PROXY_IMAGE__"
+    init: true
+__PROXY_OPTIONS__    cgroup_parent: __SLICE__
+    networks:
+      - default
+      - egress
+    environment:
+      LISTEN_PORT: "3128"
+      PYTHONUNBUFFERED: "1"
+      ALLOW_REGISTRIES: "0"
+      ALLOW_DOMAINS: "__VENDOR_HOST__"
+    volumes:
+      - ../proxy:/opt/proxy:ro
+    command: ["python3", "/opt/proxy/egress_filter.py"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 3128), 2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+'''
+
 # network = "allowlist": workers stay on the internal network and reach package registries only
 # through this filter (core/proxy/egress_filter.py), which joins the egress bridge.
 EGRESS_FILTER = '''
@@ -505,7 +541,7 @@ EGRESS_FILTER = '''
       - egress
 __CI_NETWORK__    environment:
       LISTEN_PORT: "3128"
-      ALLOW_DOMAINS: "${AGENSH_ALLOW_DOMAINS:-}"
+      ALLOW_DOMAINS: "${AGENSH_ALLOW_DOMAINS:-}__VENDOR_HOST__"
       EGRESS_LOG: /data/egress/egress.jsonl
     volumes:
       - ../proxy:/opt/proxy:ro
@@ -612,8 +648,7 @@ __AGENT_ENTRYPOINT__    depends_on:
     environment:
       <<: *agent-env-base
       AGENT_NAME: "${ORG_NAME}-__SHORT__"
-      ANTHROPIC_API_KEY: "local-proxy-${ORG_NAME}-__SHORT__"
-      ACP_IDENTITY_FILE: "/run/agensh/identity/current.json"
+__MODEL_KEY__      ACP_IDENTITY_FILE: "/run/agensh/identity/current.json"
       GITEA_TOKEN_FILE: "/run/agensh/tokens/agent-${ORG_NAME}-__SHORT__.token"
     volumes:
       - ${DATA_ROOT:-../../.claude-team-data}/${PROFILE}/agents/${ORG_NAME}-__SHORT__:/opt/data
@@ -677,14 +712,20 @@ def networks(profile, mode, runner=False):
     return '\n'.join(lines) + '\n'
 
 
-def proxy_service(profile, slice_name, raw_routes=False):
-    """The model proxy; with the model route (AGENSH_MODEL_ROUTE) it also has the /raw routes."""
+def proxy_service(profile, slice_name, raw_routes=False, vendor=None):
+    """The model proxy; with the model route (AGENSH_MODEL_ROUTE) it also has the /raw routes. On a subscription,
+    the way out to the `vendor`'s host in its place, which gets nothing of the gateway's."""
     proxy = profile['proxy']
     options = ''
     if proxy['restart']:
         options += f'    restart: {proxy["restart"]}\n'
     if proxy['mem_limit']:
         options += f'    mem_limit: {proxy["mem_limit"]}\n    memswap_limit: {proxy["mem_limit"]}\n'
+    if vendor:
+        return (VENDOR_PROXY.replace('__PROXY_IMAGE__', proxy['image'])
+                            .replace('__PROXY_OPTIONS__', options)
+                            .replace('__VENDOR_HOST__', vendor)
+                            .replace('__SLICE__', slice_name))
     if proxy['env_file']:
         options += f'    env_file: ["{proxy["env_file"]}"]\n'
     environment = dict(proxy['environment'])
@@ -700,6 +741,21 @@ def proxy_service(profile, slice_name, raw_routes=False):
                  .replace('__PROXY_ENV__', mapping(environment, 6))
                  .replace('__PROXY_VOLUMES__', volumes)
                  .replace('__SLICE__', slice_name))
+
+
+def subscription_vendor(harness, environ):
+    """The model vendor's host when the stack runs on its owner's subscription, else None. What only the model
+    proxy can do, which such a stack does not have, is refused rather than ignored."""
+    if model_auth(environ) == 'gateway':
+        return None
+    require_subscription_harness(harness)
+    if flag(environ, 'AGENSH_MODEL_ROUTE'):
+        raise ValueError("a subscription is for the workers' own CLIs: the project's model calls "
+                         '(AGENSH_MODEL_ROUTE, the skill config\'s model_route) need AGENSH_MODEL_AUTH=gateway')
+    if (environ.get('AGENSH_MAX_MODEL_TOKENS') or '0').strip() != '0':
+        raise ValueError('a token budget (AGENSH_MAX_MODEL_TOKENS) is kept by the model proxy, which a stack on a '
+                         "subscription does not have: leave it at 0 and let the plan's own limits hold")
+    return SUBSCRIPTION_HOSTS[harness]
 
 
 def join_ci(services, runner):
@@ -720,6 +776,7 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
     if harness not in HARNESSES:
         raise ValueError('AGENT_HARNESS must be ' + ', '.join(HARNESSES))
     workers_var = profile['workers_variable']
+    vendor = subscription_vendor(harness, environ)
     count = workers if workers is not None else int(environ.get(workers_var) or 0)
     if count < 1:
         raise ValueError(f'At least one worker is required (--workers or {workers_var})')
@@ -748,11 +805,13 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
     agent_env = dict(profile['agent_environment'])
     if flag(environ, 'AGENSH_MODEL_ROUTE'):
         agent_env['AGENSH_MODEL_BASE'] = MODEL_ROUTE
-    if mode == 'allowlist':
+    # The way out of the workers' internal network: the allowlist filter, or on a subscription the vendor's host
+    # alone. That one is HTTPS only, so plain HTTP, such as a test's own server, is left as it is.
+    if mode == 'allowlist' or vendor and mode == 'offline':
         internal = ['localhost', '127.0.0.1', 'gitea', 'mattermost', 'board-service', 'egress-proxy',
                     'secret-service', 'mysql', *(f'mini-router-{a}' for a in agents)]
-        for name in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):
-            agent_env[name] = ALLOWLIST_PROXY
+        proxies = dict.fromkeys(('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'), ALLOWLIST_PROXY)
+        agent_env |= proxies if mode == 'allowlist' else dict.fromkeys(('HTTPS_PROXY', 'https_proxy'), SUBSCRIPTION_PROXY)
         for name in ('NO_PROXY', 'no_proxy'):
             agent_env[name] = ','.join(internal)
 
@@ -800,7 +859,9 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
         act_runner_env['ACT_JOB_TIMEOUT'] = '${ACT_JOB_TIMEOUT:-15m}'
 
     host_gateway = '  extra_hosts:\n    - "host.docker.internal:host-gateway"\n' if profile['host_gateway'] else ''
-    header = (HEADER.replace('__HARNESS_ENV__', harness_env)
+    auth = 'subscription' if vendor else 'gateway'
+    header = (HEADER.replace('__MODEL_ACCESS__', MODEL_ACCESS[auth])
+                    .replace('__HARNESS_ENV__', harness_env)
                     .replace('__WORKER_RESOURCES__', worker_resources(environ, count))
                     .replace('__HOST_GATEWAY__', host_gateway)
                     .replace('__BOARD_ID__', board_id)
@@ -826,15 +887,17 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
                   .replace('__SECRET_SERVICE_ENV__', mapping(profile['secret_service_environment'], 6))
                   .replace('__ACTIONS_ENABLED__', 'true' if runner else 'false')
                   .replace('__SLICE__', slice_name))
-    services = infra + proxy_service(profile, slice_name, flag(environ, 'AGENSH_MODEL_ROUTE'))
+    services = infra + proxy_service(profile, slice_name, flag(environ, 'AGENSH_MODEL_ROUTE'), vendor)
     if mode == 'allowlist':
-        services += EGRESS_FILTER.replace('__SLICE__', slice_name)
+        services += (EGRESS_FILTER.replace('__VENDOR_HOST__', f',{vendor}' if vendor else '')
+                                  .replace('__SLICE__', slice_name))
     if runner:
         services += (ACT_RUNNER.replace('__ACT_RUNNER_ENV__', mapping(act_runner_env, 6))
                                .replace('__SLICE__', slice_name))
     services = join_ci(services, runner)
 
     mounts = [f'{profile["brief"]}:/opt/agensh/prompts/benchmark_brief.md:ro',
+              *([TOKEN_MOUNT] if vendor else []),
               *profile['agent_mounts'],
               *(f'../{source}:/opt/agensh/{target}:ro' for source, target in WORKER_FILES),
               *(f'../agent/{harness}/{name}:/opt/agensh/{harness}/{name}:ro' for name in HARNESS_FILES[harness]),
@@ -842,7 +905,8 @@ def build(workers=None, benchmark='programbench', settings=None, environ=None):
     entrypoint = ''
     if profile['agent_entrypoint']:
         entrypoint = '    entrypoint: [' + ', '.join(f'"{part}"' for part in profile['agent_entrypoint']) + ']\n'
-    agent_block = (AGENT_BLOCK.replace('__AGENT_ENTRYPOINT__', entrypoint)
+    agent_block = (AGENT_BLOCK.replace('__MODEL_KEY__', MODEL_KEY[auth])
+                              .replace('__AGENT_ENTRYPOINT__', entrypoint)
                               .replace('__AGENT_MOUNTS__', ''.join(f'      - {mount}\n' for mount in mounts)))
     out = [header, services]
     out += [agent_block.replace('__SHORT__', short) for short in agents]

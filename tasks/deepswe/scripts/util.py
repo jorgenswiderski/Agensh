@@ -98,7 +98,13 @@ def git_environment() -> dict:
                       GIT_CONFIG_KEY_1="core.attributesFile", GIT_CONFIG_VALUE_1=os.devnull)
 
 
-def check_credentials(path: Path) -> None:
+def check_credentials(config: dict) -> None:
+    """The credential file of the run's `model_auth` (settings.py's CREDENTIAL_FILES), before anything starts."""
+    if config.get("model_auth", "gateway") == "subscription":
+        harness_config = load_module("agensh_harness_config", ROOT / "core/agent/harness_config.py")
+        harness_config.subscription_token(config["subscription_token_file"])
+        return
+    path = Path(config["model_env_file"])
     if not path.is_file() or path.stat().st_mode & 0o077:
         raise ValueError("model_env_file must be an existing private (mode 600) file")
     from dotenv import dotenv_values

@@ -4,6 +4,10 @@
 # the project's ALLOW_DOMAINS (comma-separated). HTTPS goes through CONNECT; plain
 # HTTP (for example apt) through absolute-URI requests. Every decision is logged
 # as a JSON line to EGRESS_LOG. The model endpoint stays behind egress-proxy.
+#
+# In a stack that runs on a subscription this program is egress-proxy: with
+# ALLOW_REGISTRIES=0 it lets the workers' own CLIs reach the model vendor's host
+# (ALLOW_DOMAINS) and nothing else, through encrypted tunnels it cannot read.
 
 import asyncio
 import json
@@ -35,12 +39,12 @@ def domain_name(entry):
     return name.removeprefix('*.').strip('.')
 
 
-def allowed_domains(extra=''):
-    domains = [*REGISTRIES, *(domain_name(d) for d in extra.split(','))]
+def allowed_domains(extra='', registries=True):
+    domains = [*(REGISTRIES if registries else ()), *(domain_name(d) for d in extra.split(','))]
     return tuple(dict.fromkeys(d for d in domains if d))
 
 
-DOMAINS = allowed_domains(os.environ.get('ALLOW_DOMAINS', ''))
+DOMAINS = allowed_domains(os.environ.get('ALLOW_DOMAINS', ''), os.environ.get('ALLOW_REGISTRIES', '1') != '0')
 
 
 def is_allowed(host, port, domains=DOMAINS):

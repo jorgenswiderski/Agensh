@@ -22,8 +22,18 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 harness_env=$(python3 -s "$TMPL_DIR/harness_config.py" shell) || exit $?
 eval "$harness_env"
 export ANTHROPIC_MODEL="$LLM_MODEL"
-: "${ANTHROPIC_BASE_URL:?ANTHROPIC_BASE_URL required}"
-: "${ANTHROPIC_API_KEY:=local-proxy-no-auth}"
+if [ "${AGENSH_MODEL_AUTH:-gateway}" = subscription ]; then
+    # The harness signs in with its owner's plan, whose token the bridge gives it (harness_config.py). An API key
+    # or another endpoint would take its place.
+    unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
+    python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_config as h
+h.require_subscription_harness(sys.argv[2])
+try: h.subscription_token()
+except (OSError, ValueError) as error: sys.exit(f"[entrypoint] FATAL: {error}")' "$TMPL_DIR" "$AGENT_HARNESS"
+else
+    : "${ANTHROPIC_BASE_URL:?ANTHROPIC_BASE_URL required}"
+    : "${ANTHROPIC_API_KEY:=local-proxy-no-auth}"
+fi
 
 python3 -s "$TMPL_DIR/check_harness.py" "$AGENT_HARNESS" >/dev/null
 config_args=()

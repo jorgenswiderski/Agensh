@@ -10,7 +10,12 @@ import threading
 import uuid
 
 from config import TOOLS, config_dir, native_environment
-from harness_config import load_config
+from harness_config import load_config, model_auth
+
+# Credentials and endpoints that would take the place of the one the run is configured with.
+OTHER_PROVIDERS = ('CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY')
+NOT_WITH = {'gateway': ('CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR', *OTHER_PROVIDERS),
+            'subscription': ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', *OTHER_PROVIDERS)}
 
 
 class Adapter:
@@ -35,6 +40,7 @@ class Adapter:
         self.prompt_thread = None
         self.reader = None
         self.closing = False
+        self.limit = None
 
     def send(self, message):
         with self.writer:
@@ -60,8 +66,7 @@ class Adapter:
     def start_native(self, resume=False):
         settings = load_config()
         env = os.environ | native_environment(settings)
-        for name in ('CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR',
-                     'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'):
+        for name in NOT_WITH[model_auth()]:
             env.pop(name, None)
         command = [os.environ.get('CLAUDE_BIN', '/usr/local/bin/claude-wrapped'), '--print',
             '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
@@ -87,6 +92,8 @@ class Adapter:
                 if not isinstance(event, dict):
                     continue
                 kind = event.get('type')
+                if kind == 'rate_limit_event':
+                    self.report_limit(event.get('rate_limit_info'))
                 if kind == 'system' and event.get('subtype') == 'init':
                     if event.get('session_id') != self.session_id:
                         raise RuntimeError('Claude Code did not restore the requested session')
@@ -141,6 +148,17 @@ class Adapter:
                 self.finished.set()
             elif not self.active and not self.closing:
                 self.exit_unread()
+
+    def report_limit(self, info):
+        """Say in the worker's log when the plan's usage limit is near or reached: the turn then waits for its
+        reset, which looks like a silent worker otherwise."""
+        if not isinstance(info, dict):
+            return
+        limit = {key: info.get(key) for key in ('status', 'rateLimitType', 'resetsAt')}
+        if limit != self.limit:
+            if limit['status'] != 'allowed' or self.limit and self.limit['status'] != 'allowed':
+                print('[claude-acp] plan usage limit ' + json.dumps(limit), file=sys.stderr, flush=True)
+            self.limit = limit
 
     def interrupt(self):
         try:
