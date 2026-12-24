@@ -1,0 +1,45 @@
+# What a montage worker edits with: ffmpeg and the command-line versions of the ArtCraft apps. The harness
+# (core/agent/Dockerfile) and DeepSWE's worker layer go on top. Build context: tasks/trip_montage.
+FROM ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl git python3 python3-numpy python3-pil ffmpeg imagemagick libimage-exiftool-perl \
+        fontconfig fonts-inter fonts-lato fonts-montserrat fonts-ebgaramond fonts-quicksand fonts-dancingscript fonts-noto-core \
+        fonts-noto-color-emoji util-linux \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG FILMCRAFT_VERSION=0.21.1
+ARG EFFECTCRAFT_VERSION=0.27.0
+ARG SOUNDCRAFT_VERSION=0.21.0
+ARG LIGHTCRAFT_VERSION=0.23.0
+RUN set -eu; mkdir /tmp/craft; cd /tmp/craft; \
+    for app in "filmcraft $FILMCRAFT_VERSION" "effectcraft $EFFECTCRAFT_VERSION" \
+               "soundcraft $SOUNDCRAFT_VERSION" "lightcraft $LIGHTCRAFT_VERSION"; do \
+        set -- $app; \
+        curl -fsSLO "https://github.com/storytold/$1/releases/download/v$2/$1-$2-linux-x86_64.deb"; \
+    done; \
+    apt-get update; apt-get install -y --no-install-recommends ./*.deb; \
+    cd /; rm -rf /tmp/craft /var/lib/apt/lists/*; \
+    for app in filmcraft effectcraft soundcraft lightcraft; do "$app-cli" --version; done
+
+# What a worker composes with: sampled instruments, and a player that turns MIDI into sound. The FreePats
+# banks are CC0, CC BY and GPL with an exception for music made with them; the two General MIDI sets are MIT.
+RUN set -eu; mkdir -p /tmp/banks /usr/share/sounds/sf2; cd /tmp/banks; \
+    apt-get update; apt-get install -y --no-install-recommends fluidsynth fluid-soundfont-gm \
+        musescore-general-soundfont python3-mido python3-scipy rubberband-cli p7zip-full xz-utils; \
+    curl -fsSL --remote-name-all \
+        https://freepats.zenvoid.org/Guitar/SpanishClassicalGuitar/SpanishClassicalGuitar-SF2-20190618.7z \
+        https://freepats.zenvoid.org/Guitar/FSS-SteelStringGuitar/FSS-SteelStringGuitar-SF2-20200521.tar.xz \
+        https://freepats.zenvoid.org/Piano/UprightPianoKW/UprightPianoKW-SF2-20220221.7z \
+        https://github.com/freepats/muldjordkit/releases/download/2020-10-18/MuldjordKit-SF2-20201018.7z \
+        https://github.com/freepats/world-percussion/releases/download/2020-09-05/WorldPercussion-SF2-20200905.7z; \
+    for bank in *.7z; do 7z x -y "$bank" >/dev/null; done; for bank in *.tar.xz; do tar -xf "$bank"; done; \
+    find . -name '*.sf2' -exec mv -t /usr/share/sounds/sf2 {} +; \
+    cd /; rm -rf /tmp/banks /var/lib/apt/lists/*; ls -l /usr/share/sounds/sf2
+
+# The repository a team starts from: DeepSWE's worker layer and runner expect it at /app, committed.
+COPY seed/ /app/
+RUN cd /app && git init -q -b main && git add -A \
+    && GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z \
+       git -c user.name=montage -c user.email=montage@agensh.local commit -q -m "Start of the film"
+WORKDIR /app

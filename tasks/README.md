@@ -38,3 +38,8 @@ Give it a directory here with
 `tasks/software_project_example/skill_pack.py` is an example pack for an
 open-ended, repository-backed software project rather than a benchmark: see
 [software_project_example/README.md](software_project_example/README.md).
+
+## A film of a trip
+
+`tasks/trip_montage/` makes a film out of a folder of trip photos and clips, on your own Claude subscription:
+see [trip_montage/README.md](trip_montage/README.md).
