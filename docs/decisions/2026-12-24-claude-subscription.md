@@ -32,3 +32,10 @@ Personal loosenings in force: none.
 - **Status:** decided by the agent (Note)
 - **Stakes touched:** cost
 - **Work-up:** A stack on a subscription has no token budget and no route for a project's own model calls. A. Refuse a configuration that asks for either. B. Ignore the setting: a run would go on without the budget its owner set. A wins.
+
+### 6. Found in review: a token budget that a skill sets was accepted, and nothing kept it
+- **Level:** Note
+- **Status:** decided by the agent (Note)
+- **Stakes touched:** cost
+- **Work-up:** Entry 5 refuses the budget of the setup, `AGENSH_MAX_MODEL_TOKENS`. A skill config of the owner's own could still set `max_model_tokens` for the `token_budget` skill: that skill asks the model proxy what the team has used, gets no answer on a subscription, and does nothing. A. Refuse it when the run is planned, for Claude and Codex: what entry 5 already says. B. Count the tokens from the workers' session logs: a budget would work on a plan too, but that is a feature of its own. A wins. The skill without a limit of its own is still accepted, because it then has nothing to keep.
+- **Finding on:** entry 5

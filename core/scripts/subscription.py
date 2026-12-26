@@ -167,7 +167,14 @@ def main():
         check(path, args.claude, args.model or 'haiku')
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         # A timeout names the command, which has no secret on it.
-        sys.exit(f'subscription.py: {error}')
+        said = str(error)
+        program = args.codex if args.harness == 'codex' else getattr(args, 'claude', None)
+        if isinstance(error, FileNotFoundError) and error.filename and error.filename == program:
+            said = f'{program} is not installed here, or not on PATH.'
+            if args.harness == 'claude' and getattr(args, 'stdin', False):
+                # With --stdin the check is the first to need Claude Code.
+                said += ' The token is saved, but was not checked.'
+        sys.exit(f'subscription.py: {said}')
 
 
 if __name__ == '__main__':

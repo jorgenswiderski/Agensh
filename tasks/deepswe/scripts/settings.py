@@ -263,12 +263,16 @@ def skill_settings(value: dict, outside: dict, *, default_skill_config: str, pro
             own = load_skill_config(skill_config, prompt_dirs, None, params, disabled, validate=False)
             names = list(dict.fromkeys(hook.group or hook.name for hook in own.active_hooks()))
         config = load_skill_config(skill_config, prompt_dirs, names, params, disabled)
-        config.active_hooks()
+        active = config.active_hooks()
         config.render_briefs()
         # What a worker's session begins with: the run needs the worker skill's role and kickoff.
         config.worker_texts()
     except failure as error:
         raise ValueError(f"skills: {error}") from None
+    if (value.get("model_auth") == "subscription" and (config.get("max_model_tokens") or 0) > 0
+            and any(hook.group == "token_budget" for hook in active)):
+        raise ValueError("skills: the token_budget skill cannot keep max_model_tokens on a subscription, where nothing "
+                         "counts the team's tokens: leave the skill out, or use a gateway")
     return dict(skill_config=skill_config, skills=names, skill_params=params, skill_disable=disabled)
 
 
@@ -379,7 +383,8 @@ def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_
     if not isinstance(value, dict):
         raise ValueError("Run configuration must be an object")
     if any(key in value for key in ("api_key", "token", "upstream_token")):
-        raise ValueError("Put model credentials in model_env_file, not in run configuration")
+        raise ValueError("Put model credentials in a file of their own (model_env_file, or on a subscription the one "
+                         "core/scripts/subscription.py saves), not in run configuration")
     value = dict(value)
     credential = check_model_auth(value)
     for key in filter(None, ("tasks_dir", "run_dir", credential)):
@@ -436,9 +441,9 @@ def read_run_config(path: Path, defaults: dict, *, default_suite: Path, default_
         raise ValueError("worker_memory_mb must be null or a positive integer of MiB")
     if not isinstance(value["images"], dict):
         raise ValueError("images must be an object")
-    check_model_settings(value)
     if value["model_auth"] == "subscription":
         _harness_config().require_subscription_harness(value["harness"])
+    check_model_settings(value)
     try:
         harness_settings(value)
     except (ValueError, TypeError) as error:

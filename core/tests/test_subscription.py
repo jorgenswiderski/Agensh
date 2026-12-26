@@ -249,6 +249,25 @@ class DeepSWE(unittest.TestCase):
             with self.subTest(value), self.assertRaises(ValueError):
                 deepswe.check_model_auth(value)
 
+    def test_a_token_budget_that_nothing_would_keep_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pack = Path(directory, 'pack.py')
+            pack.write_text('from skills import register_token_budget\nfrom tasks.deepswe.skill_pack import config\n'
+                            'register_token_budget(config)\n')
+
+            def skills(auth='subscription', **value):
+                return deepswe.skill_settings(dict(model_auth=auth, skill_config=str(pack), **value), {},
+                                              default_skill_config='', prompt_dirs=[deepswe.PROMPTS])['skills']
+            budget = dict(skill_params=dict(max_model_tokens=1000))
+            with self.assertRaisesRegex(ValueError, 'max_model_tokens'):
+                skills(**budget)
+            with self.assertRaisesRegex(ValueError, 'max_model_tokens'):
+                skills(skills=['deadline', 'token_budget'], **budget)
+            self.assertIn('token_budget', skills('gateway', **budget))
+            # Without a limit of its own, or left out of the run, the skill has nothing to keep.
+            self.assertIn('token_budget', skills())
+            self.assertEqual(skills(skills=['deadline'], **budget), ['deadline'])
+
 
 class SignIn(Case):
     def claude(self, answer):
@@ -275,6 +294,25 @@ class SignIn(Case):
         self.assertEqual(seen['CLAUDE_CODE_OAUTH_TOKEN'], TOKEN)
         self.assertFalse({'ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK'} & set(seen))
         self.assertNotIn(TOKEN, str(arguments) + said.getvalue())
+
+    def test_a_saved_token_that_cannot_be_checked_here_says_why(self):
+        path, missing = self.directory / 'new/token', str(self.directory / 'no-cli')
+        self.environment()
+
+        def said(*arguments):
+            with mock.patch.object(sys, 'argv', ['subscription.py', 'login', *arguments]), \
+                    mock.patch.object(sys, 'stdin', io.StringIO(TOKEN)), contextlib.redirect_stdout(io.StringIO()), \
+                    self.assertRaises(SystemExit) as caught:
+                subscription.main()
+            return str(caught.exception)
+        claude = ('--stdin', '--file', str(path), '--claude', missing)
+        with mock.patch.object(subscription.tempfile, 'mkstemp', side_effect=FileNotFoundError(2, 'No such file', 'gone')):
+            self.assertRegex(said(*claude), "No such file.*'gone'$")
+        self.assertFalse(path.exists())
+        self.assertRegex(said(*claude), f'{re.escape(missing)} is not installed.*token is saved')
+        self.assertEqual(path.read_text(), TOKEN + '\n')
+        # Codex's sign-in saves no token and has no use for --stdin.
+        self.assertRegex(said('codex', '--stdin', '--yes', '--codex', missing), 'is not installed here, or not on PATH.$')
 
     def test_a_refusal_is_reported_without_the_token(self):
         self.environment()
