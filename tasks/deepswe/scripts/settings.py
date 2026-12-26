@@ -269,7 +269,7 @@ def skill_settings(value: dict, outside: dict, *, default_skill_config: str, pro
         config.worker_texts()
     except failure as error:
         raise ValueError(f"skills: {error}") from None
-    if (value.get("model_auth") == "subscription" and config.get("max_model_tokens")
+    if (value.get("model_auth") == "subscription" and (config.get("max_model_tokens") or 0) > 0
             and any(hook.group == "token_budget" for hook in active)):
         raise ValueError("skills: the token_budget skill cannot keep max_model_tokens on a subscription, where nothing "
                          "counts the team's tokens: leave the skill out, or use a gateway")
