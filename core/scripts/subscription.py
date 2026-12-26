@@ -165,6 +165,10 @@ def main():
         if args.command == 'login':
             login(path, args.claude, args.stdin)
         check(path, args.claude, args.model or 'haiku')
+    except FileNotFoundError as error:
+        # Only --stdin saves a token before it needs the CLI.
+        saved = ' The token is saved, but was not checked.' if getattr(args, 'stdin', False) else ''
+        sys.exit(f'subscription.py: {error.filename} is not installed here, or not on PATH.{saved}')
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         # A timeout names the command, which has no secret on it.
         sys.exit(f'subscription.py: {error}')

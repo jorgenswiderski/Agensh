@@ -100,8 +100,9 @@ supports a plan: other stacks refuse the setting. For both harnesses:
   registries and `open` the whole internet: use those only with work you would trust with your sign-in.
 - **Every worker draws on the one plan**, so N workers use it about N times as fast. At its usage limit
   a worker waits for the reset, and the run's clock goes on.
-- **What only the model proxy can do is refused**: a token budget (`AGENSH_MAX_MODEL_TOKENS`) and a
-  route for the project's own model calls (`AGENSH_MODEL_ROUTE`).
+- **What only the model proxy can do is refused**: a token budget (`AGENSH_MAX_MODEL_TOKENS`, or
+  `max_model_tokens` of the `token_budget` skill) and a route for the project's own model calls
+  (`AGENSH_MODEL_ROUTE`).
 
 ### Claude Code on your Claude plan
 

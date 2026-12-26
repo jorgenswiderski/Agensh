@@ -27,8 +27,9 @@ if [ "${AGENSH_MODEL_AUTH:-gateway}" = subscription ]; then
     # login of its own (harness_config.py). An API key or another endpoint would take its place.
     unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
     python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_config as h
-h.require_subscription_harness(sys.argv[2])
-try: h.codex_login(h.CODEX_LOGIN) if sys.argv[2] == "codex" else h.subscription_token()
+try:
+    h.require_subscription_harness(sys.argv[2])
+    h.codex_login(h.CODEX_LOGIN) if sys.argv[2] == "codex" else h.subscription_token()
 except (OSError, ValueError) as error: sys.exit(f"[entrypoint] FATAL: {error}")' "$TMPL_DIR" "$AGENT_HARNESS"
 else
     : "${ANTHROPIC_BASE_URL:?ANTHROPIC_BASE_URL required}"

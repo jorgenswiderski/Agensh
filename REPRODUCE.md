@@ -779,10 +779,10 @@ Then copy `configs/deepswe-run.subscription-codex.example.json`, whose `run_dir`
 
 Either way that is two workers on one task for up to 15 minutes, on a host where you can use Docker
 without `sudo` and have about 12 GiB of memory free. To go further, change `model`,
-`reasoning_effort`, `workers` and `deadline_seconds`, and name a new `run_dir` for each run. Codex
-needs a release (`harness_version`) that knows the model, and as many logins as `max_active_workers`.
-Every worker draws on the same plan, so start small and watch your usage. At the plan's limit the
-workers wait for the reset while the run's clock goes on.
+`reasoning_effort`, `workers` (with `max_active_workers`, at least as many) and `deadline_seconds`, and
+name a new `run_dir` for each run. Codex needs a release (`harness_version`) that knows the model, and
+as many logins as `max_active_workers`. Every worker draws on the same plan, so start small and watch
+your usage. At the plan's limit the workers wait for the reset while the run's clock goes on.
 [What this mode does with your sign-in, and its limits](core/agent/README.md#your-own-subscription-instead-of-a-gateway).
 
 ### 4.2 Quick Smoke Walkthrough (Single-Task or Batch Team Smoke)
